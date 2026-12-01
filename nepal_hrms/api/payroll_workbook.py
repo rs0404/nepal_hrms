@@ -27,7 +27,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt
 
-from nepal_hrms.api.payroll_exports import NP_MONEY_FORMAT, _save, component_root
+from nepal_hrms.api.payroll_exports import NP_MONEY_FORMAT, _save, component_root, scope_label
 from nepal_hrms.api.salary_tax_sheet import (
 	_load,
 	_payroll_period,
@@ -748,14 +748,15 @@ def _context(pe, slips):
 	return ctx
 
 
-def build_payroll_workbook(pe, period_label):
+def build_payroll_workbook(pe, period_label, scope=None):
 	from openpyxl import Workbook
 
-	slips, _details = _load(pe)
+	slips, _details = _load(pe, scope)
 	if not slips:
 		frappe.throw(_("This Payroll Entry has no salary slips yet."))
 
 	ctx = _context(pe, slips)
+	ctx.scope_label = scope_label(scope)
 	wb = Workbook()
 	ws = wb.active
 	ws.title = _("Payroll")
@@ -873,7 +874,7 @@ def _payroll_sheet(ws, ctx, grid, period_label):
 	ws["A1"].font = Font(bold=True, size=14, color="1F4E79")
 	ws["A2"] = _("{0}  ·  Payroll Entry {1}  ·  {2} ({3} to {4})").format(
 		pe.company, pe.name, period_label, pe.start_date, pe.end_date
-	)
+	) + (f"  ·  {ctx.scope_label}" if ctx.get("scope_label") else "")
 	ws["A2"].font = Font(italic=True, color="555555")
 	ws["A3"] = _("Change a yellow cell and the row recalculates. Orange cells are ERP figures the workbook could not turn into a formula.")
 	ws["A3"].font = st.muted

@@ -108,11 +108,11 @@ const PAYROLL_EXPORTS = "nepal_hrms.api.payroll_exports";
 
 function add_payroll_download_buttons(frm) {
     const group = __("Download");
-    frm.add_custom_button(__("Net Pay (Corporate Pay format)"), () => download_net_pay(frm), group);
+    frm.add_custom_button(__("Net Pay (Corporate Pay format)"), () => open_payroll_download(frm, "net_pay"), group);
     frm.add_custom_button(__("Net Pay by Component (Corporate Pay format)"), () => open_payroll_download(frm, "component_net_pay"), group);
     frm.add_custom_button(__("Component Payment (Corporate Pay format)"), () => open_payroll_download(frm, "components"), group);
-    frm.add_custom_button(__("Salary & Tax Sheet"), () => run_payroll_download({ payroll_entry: frm.doc.name, kind: "salary_sheet" }), group);
-    frm.add_custom_button(__("Calculation Workbook (editable)"), () => run_payroll_download({ payroll_entry: frm.doc.name, kind: "calc_workbook" }), group);
+    frm.add_custom_button(__("Salary & Tax Sheet"), () => open_payroll_download(frm, "salary_sheet"), group);
+    frm.add_custom_button(__("Calculation Workbook (editable)"), () => open_payroll_download(frm, "calc_workbook"), group);
     frm.add_custom_button(__("SSF Contribution"), () => open_payroll_download(frm, "ssf"), group);
     frm.add_custom_button(__("CIT Contribution"), () => open_payroll_download(frm, "cit"), group);
     if (can_see_payroll_journals()) {
@@ -133,26 +133,24 @@ function run_payroll_download(args) {
     });
 }
 
-// The ERP's net pay as it stands: nothing to choose, so no dialog. Anyone left
-// off the file is named once it is on its way.
-function download_net_pay(frm) {
-    frappe.call({
-        method: `${PAYROLL_EXPORTS}.get_payroll_export_options`,
-        args: { payroll_entry: frm.doc.name },
-        freeze: true,
-    }).then((r) => {
-        const opts = r.message || {};
-        return run_payroll_download({ payroll_entry: frm.doc.name, kind: "net_pay" }).then(() => {
-            if (opts.draft_count || (opts.no_account || []).length || (opts.no_bank_code || []).length) {
-                frappe.msgprint({
-                    title: __("Net Pay downloaded · check these"),
-                    indicator: "orange",
-                    message: payroll_download_checks_html(opts, "net_pay"),
-                });
-            }
-        });
-    });
+// Who a file covers. Mirrors SCOPE_FIELDS / BLANK in payroll_exports.py.
+const PAYROLL_SCOPE = [
+    { field: "branch", arg: "branches", label: __("Branch"), blank: __("No Branch") },
+    { field: "department", arg: "departments", label: __("Department"), blank: __("No Department") },
+    { field: "designation", arg: "designations", label: __("Designation"), blank: __("No Designation") },
+];
+const PAYROLL_SCOPE_BLANK = "__blank__";
+
+// The ones worth choosing from: more than one value in this run. The accrual
+// Journal Entry is posted for the whole run, so it is never narrowed.
+function payroll_scope_choices(opts, kind) {
+    if (kind === "jv") return [];
+    return PAYROLL_SCOPE.filter((s) => ((opts.groups || {})[s.field] || []).length > 1);
 }
+
+// Net Pay, the Salary & Tax Sheet and the Workbook have nothing else to choose,
+// so with nobody to narrow down to they download at once.
+const PAYROLL_DIRECT_KINDS = ["net_pay", "salary_sheet", "calc_workbook"];
 
 function open_payroll_download(frm, kind) {
     frappe.call({
@@ -161,70 +159,169 @@ function open_payroll_download(frm, kind) {
         freeze: true,
     }).then((r) => {
         const opts = r.message || {};
-        const to_options = (list, checked) => (list || []).map((c) => ({
-            label: `${c.root} (${format_currency(c.total, frappe.defaults.get_default("currency"), 2)})`,
-            value: c.root,
-            checked: checked ? 1 : 0,
-        }));
-        const options = to_options(opts.components);
-        const titles = {
-            component_net_pay: __("Download Net Pay by Component (Corporate Pay format) · {0}", [opts.period]),
-            components: __("Download Component Payment (Corporate Pay format) · {0}", [opts.period]),
-            ssf: __("Download SSF Contribution · {0}", [opts.period]),
-            cit: __("Download CIT Contribution · {0}", [opts.period]),
-            jv: __("Download Accrual Journal Entry · {0}", [opts.period]),
-        };
-        const fields = [
-            { fieldtype: "HTML", fieldname: "checks", options: payroll_download_checks_html(opts, kind) },
-        ];
-        if (kind === "component_net_pay") {
-            // Everything starts ticked, which is the slip's own net pay; untick
-            // what this payment should not carry.
-            fields.push({
-                fieldtype: "MultiCheck", fieldname: "components", columns: 2, select_all: true,
-                options: to_options(opts.components, true),
-                label: __("Earnings to pay"),
-            });
-            fields.push({
-                fieldtype: "MultiCheck", fieldname: "deductions", columns: 2, select_all: true,
-                options: to_options(opts.deductions, true),
-                label: __("Deductions to take off"),
-                description: __("Amount paid = ticked earnings − ticked deductions. Calculation Only rows are never counted, so with everything ticked this is the ERP net pay."),
-            });
-        } else if (kind === "components") {
-            fields.push({
-                fieldtype: "MultiCheck", fieldname: "components", columns: 2, options, reqd: 1, select_all: true,
-                label: __("Components to pay"),
-                description: __("Salary and Wages variants of a component are paid together. Their tax stays deducted in Net Pay."),
+        const choices = payroll_scope_choices(opts, kind);
+        if (!choices.length && PAYROLL_DIRECT_KINDS.includes(kind)) {
+            download_without_dialog(frm, kind, opts);
+            return;
+        }
+        show_payroll_download_dialog(frm, kind, opts, choices);
+    });
+}
+
+function download_without_dialog(frm, kind, opts) {
+    return run_payroll_download({ payroll_entry: frm.doc.name, kind }).then(() => {
+        // Anyone left off the bank file is named once it is on its way.
+        if (kind === "net_pay" && (opts.draft_count || (opts.no_account || []).length || (opts.no_bank_code || []).length)) {
+            frappe.msgprint({
+                title: __("Net Pay downloaded · check these"),
+                indicator: "orange",
+                message: payroll_download_checks_html(opts, "net_pay"),
             });
         }
-
-        const d = new frappe.ui.Dialog({
-            title: titles[kind],
-            fields,
-            primary_action_label: __("Download"),
-            primary_action(values) {
-                const args = { payroll_entry: frm.doc.name, kind };
-                if (kind === "component_net_pay") {
-                    if (!(values.components || []).length) {
-                        frappe.msgprint(__("Tick at least one earning that makes up the payment."));
-                        return;
-                    }
-                    args.components = JSON.stringify(values.components);
-                    args.deductions = JSON.stringify(values.deductions || []);
-                }
-                if (kind === "components") {
-                    if (!(values.components || []).length) {
-                        frappe.msgprint(__("Pick at least one component to pay."));
-                        return;
-                    }
-                    args.components = JSON.stringify(values.components);
-                }
-                run_payroll_download(args).then(() => d.hide());
-            },
-        });
-        d.show();
     });
+}
+
+function show_payroll_download_dialog(frm, kind, opts, choices) {
+    const currency = frappe.defaults.get_default("currency");
+    const to_options = (list, checked) => (list || []).map((c) => ({
+        label: `${c.root} (${format_currency(c.total, currency, 2)})`,
+        value: c.root,
+        checked: checked ? 1 : 0,
+    }));
+    const titles = {
+        net_pay: __("Download Net Pay (Corporate Pay format) · {0}", [opts.period]),
+        component_net_pay: __("Download Net Pay by Component (Corporate Pay format) · {0}", [opts.period]),
+        components: __("Download Component Payment (Corporate Pay format) · {0}", [opts.period]),
+        salary_sheet: __("Download Salary & Tax Sheet · {0}", [opts.period]),
+        calc_workbook: __("Download Calculation Workbook · {0}", [opts.period]),
+        ssf: __("Download SSF Contribution · {0}", [opts.period]),
+        cit: __("Download CIT Contribution · {0}", [opts.period]),
+        jv: __("Download Accrual Journal Entry · {0}", [opts.period]),
+    };
+    const fields = [];
+    choices.forEach((s, i) => {
+        if (i === 0) {
+            fields.push({
+                fieldtype: "Section Break", label: __("Employees"),
+                description: __("Everyone is ticked. Untick to leave out a branch, department or designation. The file lists people by branch, then department, then name."),
+            });
+        } else {
+            fields.push({ fieldtype: "Column Break" });
+        }
+        fields.push({
+            fieldtype: "MultiCheck", fieldname: `scope_${s.field}`, label: s.label, select_all: true,
+            columns: 1, sort_options: false,
+            options: opts.groups[s.field].map((g) => ({
+                label: `${g.value === PAYROLL_SCOPE_BLANK ? s.blank : g.value} (${g.count})`,
+                value: g.value,
+                checked: 1,
+            })),
+            on_change: () => refresh_checks(),
+        });
+    });
+    if (choices.length) fields.push({ fieldtype: "Section Break" });
+    fields.push({ fieldtype: "HTML", fieldname: "checks", options: payroll_download_checks_html(opts, kind) });
+    if (kind === "component_net_pay") {
+        // Everything starts ticked, which is the slip's own net pay; untick
+        // what this payment should not carry.
+        fields.push({
+            fieldtype: "MultiCheck", fieldname: "components", columns: 2, select_all: true,
+            options: to_options(opts.components, true),
+            label: __("Earnings to pay"),
+        });
+        fields.push({
+            fieldtype: "MultiCheck", fieldname: "deductions", columns: 2, select_all: true,
+            options: to_options(opts.deductions, true),
+            label: __("Deductions to take off"),
+            description: __("Amount paid = ticked earnings − ticked deductions. Calculation Only rows are never counted, so with everything ticked this is the ERP net pay."),
+        });
+    } else if (kind === "components") {
+        fields.push({
+            fieldtype: "MultiCheck", fieldname: "components", columns: 2, reqd: 1, select_all: true,
+            options: to_options(opts.components),
+            label: __("Components to pay"),
+            description: __("Salary and Wages variants of a component are paid together. Their tax stays deducted in Net Pay."),
+        });
+    }
+
+    // {branches: '["Pokhara"]', ...} for the fields not left at everyone, or
+    // null when a field has nothing ticked.
+    const scope_args = () => {
+        const args = {};
+        for (const s of choices) {
+            const control = d.fields_dict[`scope_${s.field}`];
+            const picked = control.get_value() || [];
+            if (!picked.length) return { missing: s.label };
+            if (picked.length < control.options.length) args[s.arg] = JSON.stringify(picked);
+        }
+        return { args };
+    };
+
+    // Counts, warnings and component totals follow the people chosen.
+    let pending = null;
+    const refresh_checks = () => {
+        clearTimeout(pending);
+        pending = setTimeout(() => {
+            const scope = scope_args();
+            if (scope.missing) {
+                d.fields_dict.checks.$wrapper.html(
+                    `<div class="alert alert-danger small">${__("Tick at least one {0}.", [scope.missing])}</div>`
+                );
+                return;
+            }
+            frappe.call({
+                method: `${PAYROLL_EXPORTS}.get_payroll_export_options`,
+                args: Object.assign({ payroll_entry: frm.doc.name }, scope.args),
+            }).then((r) => {
+                const fresh = r.message || {};
+                d.fields_dict.checks.$wrapper.html(payroll_download_checks_html(fresh, kind));
+                if (kind === "component_net_pay" || kind === "components") {
+                    update_component_options("components", fresh.components);
+                    if (kind === "component_net_pay") update_component_options("deductions", fresh.deductions);
+                }
+            });
+        }, 300);
+    };
+
+    // New totals in the labels; what was ticked stays ticked.
+    const update_component_options = (fieldname, list) => {
+        const control = d.fields_dict[fieldname];
+        const ticked = new Set(control.get_value() || []);
+        control.df.options = (list || []).map((c) => Object.assign(to_options([c])[0], { checked: ticked.has(c.root) ? 1 : 0 }));
+        control.refresh();
+    };
+
+    const d = new frappe.ui.Dialog({
+        title: titles[kind],
+        fields,
+        size: choices.length > 1 ? "large" : undefined,
+        primary_action_label: __("Download"),
+        primary_action(values) {
+            const scope = scope_args();
+            if (scope.missing) {
+                frappe.msgprint(__("Tick at least one {0}.", [scope.missing]));
+                return;
+            }
+            const args = Object.assign({ payroll_entry: frm.doc.name, kind }, scope.args);
+            if (kind === "component_net_pay") {
+                if (!(values.components || []).length) {
+                    frappe.msgprint(__("Tick at least one earning that makes up the payment."));
+                    return;
+                }
+                args.components = JSON.stringify(values.components);
+                args.deductions = JSON.stringify(values.deductions || []);
+            }
+            if (kind === "components") {
+                if (!(values.components || []).length) {
+                    frappe.msgprint(__("Pick at least one component to pay."));
+                    return;
+                }
+                args.components = JSON.stringify(values.components);
+            }
+            run_payroll_download(args).then(() => d.hide());
+        },
+    });
+    d.show();
 }
 
 function payroll_download_checks_html(opts, kind) {
@@ -232,6 +329,10 @@ function payroll_download_checks_html(opts, kind) {
     const names = (list) => list.map(esc).join(", ");
     const notes = [];
     const bank = ["net_pay", "component_net_pay", "components"].includes(kind);
+
+    if (opts.run_slip_count && opts.slip_count < opts.run_slip_count) {
+        notes.push(["blue", __("Covers {0} of the {1} salary slip(s) of this Payroll Entry.", [opts.slip_count, opts.run_slip_count])]);
+    }
 
     if (opts.draft_count) {
         notes.push(["orange", __("{0} of {1} salary slip(s) are still drafts and are included as they stand.", [opts.draft_count, opts.slip_count])]);

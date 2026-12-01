@@ -261,3 +261,48 @@ class TestCitPhatwari(TestCase):
 		self.assertEqual(ws.max_row, 2)
 		self.assertTrue(ws["A2"].quotePrefix)
 		self.assertEqual(ws["A2"].number_format, "@")
+
+
+class TestScope(TestCase):
+	def people(self):
+		return [
+			_dict(name="S1", employee="E1", employee_name="Zed", branch="Pokhara", department="Production", designation="Operator"),
+			_dict(name="S2", employee="E2", employee_name="Amy", branch=None, department="Production", designation="Operator"),
+			_dict(name="S3", employee="E3", employee_name="Bob", branch="Pokhara", department="Engineering - YT", designation=None),
+			_dict(name="S4", employee="E4", employee_name="Ann", branch="", department="Engineering - YT", designation="Engineer"),
+		]
+
+	def test_sorted_by_branch_then_department_then_name(self):
+		from nepal_hrms.api.payroll_exports import scoped_slips
+
+		# No branch first (None and "" alike), then Pokhara; departments and names within.
+		self.assertEqual([s.name for s in scoped_slips(self.people(), {})], ["S4", "S2", "S3", "S1"])
+
+	def test_scope_narrows_and_blank_is_a_choice(self):
+		from nepal_hrms.api.payroll_exports import BLANK, parse_scope, scoped_slips
+
+		scope = parse_scope(branches=f'["{BLANK}"]')
+		self.assertEqual(scope, {"branch": {""}})
+		self.assertEqual([s.name for s in scoped_slips(self.people(), scope)], ["S4", "S2"])
+		scope = parse_scope(branches='["Pokhara"]', departments='["Production"]')
+		self.assertEqual([s.name for s in scoped_slips(self.people(), scope)], ["S1"])
+		self.assertEqual([s.name for s in scoped_slips(self.people(), parse_scope(designations=f'["{BLANK}"]'))], ["S3"])
+
+	def test_fields_not_sent_cover_everyone(self):
+		from nepal_hrms.api.payroll_exports import parse_scope
+
+		self.assertEqual(parse_scope(), {})
+		self.assertEqual(parse_scope(None, "", None), {})
+
+	def test_label_and_groups(self):
+		from nepal_hrms.api.payroll_exports import BLANK, parse_scope, scope_groups, scope_label
+
+		self.assertEqual(scope_label({}), "")
+		self.assertEqual(
+			scope_label(parse_scope(branches=f'["{BLANK}"]', departments='["Production"]')),
+			"No Branch · Production",
+		)
+		self.assertEqual(scope_label({"department": {"a", "b", "c"}}), "3 departments")
+		groups = scope_groups(self.people())
+		self.assertEqual(groups["branch"], [{"value": BLANK, "count": 2}, {"value": "Pokhara", "count": 2}])
+		self.assertEqual([g["value"] for g in groups["department"]], ["Engineering - YT", "Production"])

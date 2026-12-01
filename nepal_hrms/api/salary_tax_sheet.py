@@ -30,6 +30,8 @@ from nepal_hrms.api.payroll_exports import (
 	_save,
 	component_root,
 	counted_in_totals,
+	scope_label,
+	scoped_slips,
 )
 from nepal_hrms.custom_code.payroll.component_variant import structure_variant
 
@@ -140,7 +142,9 @@ def bs_month_name(ad_date):
 # Data
 
 
-def _load(pe):
+def _load(pe, scope=None):
+	"""The run's slips within scope (see payroll_exports.parse_scope), sorted by
+	branch, department and name, with their Salary Details."""
 	columns = set(frappe.db.get_table_columns("Salary Slip"))
 	fields = [f for f in SLIP_FIELDS if f in columns]
 	slips = frappe.get_all(
@@ -152,6 +156,7 @@ def _load(pe):
 	for s in slips:
 		for f in SLIP_FIELDS:
 			s.setdefault(f, None)
+	slips = scoped_slips(slips, scope)
 	details = (
 		frappe.get_all(
 			"Salary Detail",
@@ -304,10 +309,10 @@ def _tax(s, tds_this_month):
 # Workbook
 
 
-def build_salary_tax_sheet(pe, period_label):
+def build_salary_tax_sheet(pe, period_label, scope=None):
 	from openpyxl import Workbook
 
-	slips, details = _load(pe)
+	slips, details = _load(pe, scope)
 	if not slips:
 		frappe.throw(_("This Payroll Entry has no salary slips yet."))
 
@@ -348,6 +353,7 @@ def build_salary_tax_sheet(pe, period_label):
 		pe=pe, period_label=period_label, months=months, current_month=current_month,
 		earnings=earnings, deductions=deductions, info=info,
 		earn_amt=earn_amt, ded_amt=ded_amt, info_amt=info_amt, rows=rows,
+		scope_label=scope_label(scope),
 	)
 	wb = Workbook()
 	_salary_sheet(wb.active, ctx)
@@ -379,7 +385,7 @@ def _title(ws, ctx, title):
 	ws["A1"].font = Font(bold=True, size=14, color="1F4E79")
 	ws["A2"] = _("{0}  ·  Payroll Entry {1}  ·  {2} ({3} to {4})").format(
 		pe.company, pe.name, ctx.period_label, pe.start_date, pe.end_date
-	)
+	) + (f"  ·  {ctx.scope_label}" if ctx.get("scope_label") else "")
 	ws["A2"].font = Font(italic=True, color="555555")
 	drafts = sum(1 for r in ctx.rows if r.slip.docstatus == 0)
 	if drafts:

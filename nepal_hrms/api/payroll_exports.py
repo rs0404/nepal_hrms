@@ -50,6 +50,12 @@ NP_MONEY_FORMAT = '[>=10000000]##\\,##\\,##\\,##0.00;[>=100000]##\\,##\\,##0.00;
 
 KINDS = ("net_pay", "component_net_pay", "components", "ssf", "cit", "jv", "salary_sheet", "calc_workbook")
 
+# Who a download covers: slips can be narrowed to some branches, departments or
+# designations. BLANK stands for a slip with the field empty, so "no branch"
+# can be picked like any branch.
+SCOPE_FIELDS = ("branch", "department", "designation")
+BLANK = "__blank__"
+
 
 # --------------------------------------------------------------------------
 # Pure helpers (unit-tested without a site)
@@ -172,6 +178,71 @@ def fill_missing_accounts(slips, bank_accounts, employees):
 	return slips
 
 
+def slip_sort_key(slip):
+	"""Branch, then department, then name: the order every download lists people in.
+
+	A blank branch or department sorts first (head office before the branches).
+	"""
+	return (
+		(slip.get("branch") or "").casefold(),
+		(slip.get("department") or "").casefold(),
+		(slip.get("employee_name") or "").casefold(),
+		slip.get("employee") or "",
+	)
+
+
+def parse_scope(branches=None, departments=None, designations=None):
+	"""{field: {values}} for the fields being narrowed; a field not sent covers everyone.
+
+	Values come as a JSON list (or one plain value); BLANK means the field is empty.
+	"""
+	scope = {}
+	for field, value in zip(SCOPE_FIELDS, (branches, departments, designations)):
+		if value is None or value == "":
+			continue
+		if isinstance(value, str):
+			value = frappe.parse_json(value) if value.strip().startswith("[") else [value]
+		scope[field] = {"" if v == BLANK else (v or "") for v in value or []}
+	return scope
+
+
+def in_scope(slip, scope):
+	return all((slip.get(field) or "") in values for field, values in (scope or {}).items())
+
+
+def scoped_slips(slips, scope):
+	"""The slips a download covers, in slip_sort_key order."""
+	return sorted((s for s in slips if in_scope(s, scope)), key=slip_sort_key)
+
+
+def scope_label(scope):
+	"""'Pokhara · Engineering - YT' for titles and file names; '' for everyone."""
+	blank = {"branch": _("No Branch"), "department": _("No Department"), "designation": _("No Designation")}
+	labels = {"branch": _("branches"), "department": _("departments"), "designation": _("designations")}
+	parts = []
+	for field in SCOPE_FIELDS:
+		values = (scope or {}).get(field)
+		if values is None:
+			continue
+		names = sorted(v or blank[field] for v in values)
+		parts.append(", ".join(names) if len(names) <= 2 else f"{len(names)} {labels[field]}")
+	return " · ".join(parts)
+
+
+def scope_groups(slips):
+	"""{field: [{value, count}]} of this run, for the download dialog's choices."""
+	groups = {}
+	for field in SCOPE_FIELDS:
+		counts = defaultdict(int)
+		for s in slips:
+			counts[s.get(field) or BLANK] += 1
+		groups[field] = [
+			{"value": value, "count": count}
+			for value, count in sorted(counts.items(), key=lambda kv: (kv[0] != BLANK, kv[0].casefold()))
+		]
+	return groups
+
+
 def bank_rows(slips, amounts, codes_by_name, remarks):
 	"""Rows for the bank sheet, and the slips that could not go on it.
 
@@ -211,7 +282,11 @@ def bank_rows(slips, amounts, codes_by_name, remarks):
 # Data
 
 
-def _load(payroll_entry):
+def _load(payroll_entry, scope=None, with_all=False):
+	"""The run's slips within scope, sorted by slip_sort_key, and their Salary Details.
+
+	with_all also returns every slip of the run (for the dialog's choices).
+	"""
 	pe = frappe.get_doc("Payroll Entry", payroll_entry)
 	pe.check_permission("read")
 	if not frappe.has_permission("Salary Slip", "read"):
@@ -222,10 +297,12 @@ def _load(payroll_entry):
 		filters={"payroll_entry": pe.name, "docstatus": ["<", 2]},
 		fields=[
 			"name", "employee", "employee_name", "docstatus", "net_pay", "rounded_total",
-			"bank_name", "bank_account_no",
+			"bank_name", "bank_account_no", *SCOPE_FIELDS,
 		],
 		order_by="employee_name asc",
 	)
+	all_slips = slips
+	slips = scoped_slips(all_slips, scope)
 	_fill_accounts(slips)
 	details = (
 		frappe.get_all(
@@ -239,6 +316,8 @@ def _load(payroll_entry):
 		if slips
 		else []
 	)
+	if with_all:
+		return pe, slips, details, all_slips
 	return pe, slips, details
 
 
@@ -328,8 +407,9 @@ def _parse_list(value):
 
 
 @frappe.whitelist()
-def get_payroll_export_options(payroll_entry):
-	pe, slips, details = _load(payroll_entry)
+def get_payroll_export_options(payroll_entry, branches=None, departments=None, designations=None):
+	scope = parse_scope(branches, departments, designations)
+	pe, slips, details, all_slips = _load(payroll_entry, scope, with_all=True)
 	codes = _codes_by_name()
 
 	def totals(parentfield, hidden):
@@ -369,6 +449,8 @@ def get_payroll_export_options(payroll_entry):
 
 	return {
 		"period": _period_label(pe),
+		"groups": scope_groups(all_slips),
+		"run_slip_count": len(all_slips),
 		"slip_count": len(slips),
 		"draft_count": sum(1 for s in slips if s.docstatus == 0),
 		"components": components,
@@ -391,16 +473,31 @@ def _cit_number(employee):
 
 @frappe.whitelist()
 def download_payroll_export(
-	payroll_entry, kind, components=None, deductions=None, validate_only=0
+	payroll_entry,
+	kind,
+	components=None,
+	deductions=None,
+	validate_only=0,
+	branches=None,
+	departments=None,
+	designations=None,
 ):
 	"""validate_only builds the file and answers with its name, so the dialog
-	can show a refusal as a message instead of a downloaded error page."""
+	can show a refusal as a message instead of a downloaded error page.
+
+	branches / departments / designations narrow who the file covers; the
+	accrual Journal Entry is always the whole run's.
+	"""
 	from frappe.desk.utils import provide_binary_file
 
 	if kind not in KINDS:
 		frappe.throw(_("Unknown download: {0}").format(kind))
-	pe, slips, details = _load(payroll_entry)
+	scope = {} if kind == "jv" else parse_scope(branches, departments, designations)
+	pe, slips, details = _load(payroll_entry, scope)
 	period = _period_label(pe)
+	scope_name = scope_label(scope)
+	if scope and not slips:
+		frappe.throw(_("No salary slip of this Payroll Entry is in {0}.").format(scope_name))
 
 	if kind in ("net_pay", "component_net_pay", "components"):
 		by_component = component_amounts(details)
@@ -466,12 +563,12 @@ def download_payroll_export(
 		from nepal_hrms.api.salary_tax_sheet import build_salary_tax_sheet
 
 		title = _("Salary & Tax Sheet")
-		content = build_salary_tax_sheet(pe, period)
+		content = build_salary_tax_sheet(pe, period, scope)
 	elif kind == "calc_workbook":
 		from nepal_hrms.api.payroll_workbook import build_payroll_workbook
 
 		title = _("Calculation Workbook")
-		content = build_payroll_workbook(pe, period)
+		content = build_payroll_workbook(pe, period, scope)
 	elif kind == "jv":
 		from nepal_hrms.custom_code.payroll.journal_access import (
 			PAYROLL_JOURNAL_ROLE,
@@ -489,12 +586,16 @@ def download_payroll_export(
 		content = _jv_xlsx(pe, jv, period)
 	elif kind == "ssf":
 		title = _("SSF Contribution")
-		content = _ssf_xlsx(pe, slips, details, period)
+		content = _ssf_xlsx(pe, slips, details, f"{period} · {scope_name}" if scope_name else period)
 	else:
 		title = _("CIT Contribution")
 		content = _cit_xlsx(pe, slips, details, period)
 
 	filename = f"{pe.name} {title} {period}"
+	if scope_name:
+		# ASCII only: the download header mangles "·". A department ID may carry
+		# a "/", which must not become a folder.
+		filename += " - " + re.sub(r"[\\/:*?\"<>|]", "-", scope_name.replace(" · ", " - "))
 	if cint(validate_only):
 		return {"filename": f"{filename}.xlsx"}
 	provide_binary_file(filename, "xlsx", content)
