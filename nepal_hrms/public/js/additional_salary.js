@@ -53,8 +53,8 @@ frappe.ui.form.on("Additional Salary", {
 
 	nepal_apply_component_filter(frm) {
 		frm.set_query("salary_component", function () {
+			// Salary Component has no company field (only its Accounts rows do), so don't filter on it.
 			const filters = { disabled: 0 };
-			if (frm.doc.company) filters.company = frm.doc.company;
 			if (frm.nepal_variant) {
 				const opposite = frm.nepal_variant === "Salary" ? "Wages" : "Salary";
 				filters.name = ["not like", `% - ${opposite}`];
