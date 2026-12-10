@@ -371,6 +371,7 @@ ATTENDANCE_FIELDS = (
 )
 CHECKIN_FIELDS = ("time", "log_type", "custom_attendance_type", "custom_reason", "device_id")
 MAX_EVIDENCE_DAYS = 31
+EVIDENCE_DOCTYPES = ("Attendance Request", "Leave Application", "Compensatory Leave Request")
 
 
 LEAVE_FIELDS = (
@@ -393,14 +394,15 @@ def get_attendance_request_evidence(name, doctype="Attendance Request"):
 	The attendance record (if any), every check-in and any leave application,
 	so the approver can see whether the request is needed and what it would
 	correct, without leaving the request. Works for Attendance Requests, Leave
-	Applications (a half-day leave's worked half shows here) and the single-day
-	Late Entry / Early Exit / Out of Office applications.
+	Applications (a half-day leave's worked half shows here), the single-day
+	Late Entry / Early Exit / Out of Office applications, and Compensatory
+	Leave Requests (the days the employee says they worked).
 	"""
 	from frappe.utils import add_days, date_diff, getdate
 
 	from nepal_hrms.custom_code.approval_authority import is_own
 
-	if doctype not in ("Attendance Request", "Leave Application") and doctype not in CNR_DOCTYPES:
+	if doctype not in EVIDENCE_DOCTYPES and doctype not in CNR_DOCTYPES:
 		frappe.throw(_("Unsupported document type"))
 	doc = frappe.get_doc(doctype, name)
 	hr = set(frappe.get_roles()) & {"HR Manager", "HR User", "System Manager"}
@@ -409,6 +411,9 @@ def get_attendance_request_evidence(name, doctype="Attendance Request"):
 
 	if doctype in CNR_DOCTYPES:
 		start = end = getdate(doc.attendance_date)
+	elif doctype == "Compensatory Leave Request":
+		start = getdate(doc.work_from_date)
+		end = getdate(doc.work_end_date or doc.work_from_date)
 	else:
 		start = getdate(doc.from_date)
 		end = getdate(doc.to_date)

@@ -1,12 +1,16 @@
 <template>
 	<div v-if="days.length" class="flex flex-col gap-2 w-full">
-		<div class="text-gray-600 text-base">
-			{{ days.length === 1 ? __("Attendance on This Day") : __("Attendance on These Days") }}
+		<div :class="props.embedded ? 'text-xs text-gray-600' : 'text-gray-600 text-base'">
+			<template v-if="props.embedded">{{ __("Attendance") }}</template>
+			<template v-else>
+				{{ days.length === 1 ? __("Attendance on This Day") : __("Attendance on These Days") }}
+			</template>
 		</div>
 		<div
 			v-for="day in days"
 			:key="day.date"
-			class="w-full rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5 flex flex-col gap-2"
+			class="w-full rounded-lg border px-3 py-2.5 flex flex-col gap-2"
+			:class="props.embedded ? 'border-blue-100 bg-white' : 'border-gray-200 bg-gray-50'"
 		>
 			<div class="flex items-center justify-between gap-2">
 				<span class="text-sm font-medium text-gray-800">{{ formatDualDate(day.date) }}</span>
@@ -69,6 +73,10 @@
 			</div>
 		</div>
 	</div>
+	<div v-else-if="props.embedded && !evidence.loading" class="flex flex-col gap-1">
+		<span class="text-xs text-gray-600">{{ __("Attendance") }}</span>
+		<span class="text-sm font-medium text-gray-900">{{ __("Nothing recorded yet") }}</span>
+	</div>
 </template>
 
 <script setup>
@@ -81,6 +89,8 @@ const __ = inject("$translate")
 const props = defineProps({
 	name: { type: String, required: true },
 	doctype: { type: String, default: "Attendance Request" },
+	// Sits inside another card (the leave timeline) instead of standing alone.
+	embedded: { type: Boolean, default: false },
 })
 
 // What already happened on each day the request asks about, so the approver

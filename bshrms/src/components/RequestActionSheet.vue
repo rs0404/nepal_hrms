@@ -7,6 +7,13 @@
 		<div
 			class="w-full flex flex-row gap-2 pt-8 pb-5 border-b justify-center items-center sticky top-0 z-[100]"
 		>
+			<span
+				v-if="headingIcon"
+				class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
+				:style="{ backgroundColor: headingTone.bg, color: headingTone.fg }"
+			>
+				<FeatherIcon :name="headingIcon" class="h-4 w-4" />
+			</span>
 			<span class="text-gray-900 font-bold text-lg text-center">
 				{{ __(document?.doctype) }}
 			</span>
@@ -21,6 +28,8 @@
 		<!-- Request Summary -->
 		<div class="w-full p-4 overflow-auto">
 			<div class="flex flex-col items-center justify-center gap-5">
+				<RequestTimeline v-if="usesTimeline" :doc="timelineDoc" :doctype="props.modelValue.doctype" />
+				<template v-else>
 				<div
 					v-for="field in fieldsWithValues"
 					:key="field.fieldname"
@@ -48,6 +57,7 @@
 						:fieldname="field.fieldname"
 					/>
 				</div>
+				</template>
 
 				<!-- Attachments -->
 				<div
@@ -73,7 +83,7 @@
 				</div>
 
 				<AttendanceRequestEvidence
-					v-if="isCnrOrAttendanceRequest || props.modelValue.doctype === 'Leave Application'"
+					v-if="isCnrOrAttendanceRequest && !usesTimeline"
 					:name="props.modelValue.name"
 					:doctype="props.modelValue.doctype"
 				/>
@@ -351,6 +361,7 @@ import FilePreviewModal from "@/components/FilePreviewModal.vue"
 import WorkflowActionSheet from "@/components/WorkflowActionSheet.vue"
 import AttendanceRequestEvidence from "@/components/AttendanceRequestEvidence.vue"
 import RequestComments from "@/components/RequestComments.vue"
+import RequestTimeline from "@/components/RequestTimeline.vue"
 
 import { getCompanyCurrency } from "@/data/currencies"
 import { formatCurrency } from "@/utils/formatters"
@@ -359,6 +370,7 @@ import useWorkflow from "@/composables/workflow"
 import { myLeaves, leaveBalance } from "@/data/leaves"
 import { isAwaitingSubmit, isFinalDraft } from "@/utils/request_status"
 import { doctypeRouteName } from "@/utils/route_names"
+import { TIMELINE_DOCTYPES, TIMELINE_ICONS, requestKind, toneFor } from "@/utils/request_tone"
 
 const __ = inject("$translate")
 const employee = inject("$employee")
@@ -628,6 +640,15 @@ async function cancelOwnLeaveApplication() {
 		cancellingOwnLeave.value = false
 	}
 }
+
+// Leaves, attendance requests and the late entry / early exit / out of office
+// applications are drawn as a timeline (the day, applied, decision), not rows.
+const usesTimeline = computed(() => TIMELINE_DOCTYPES.includes(props.modelValue.doctype))
+const timelineDoc = computed(() => ({ ...(props.modelValue || {}), ...(document?.doc || {}) }))
+const headingIcon = computed(() => TIMELINE_ICONS[props.modelValue.doctype])
+const headingTone = computed(() =>
+	toneFor(requestKind(props.modelValue.doctype, timelineDoc.value))
+)
 
 const isCnrOrAttendanceRequest = computed(() => {
 	return (
