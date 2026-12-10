@@ -109,6 +109,43 @@ watch(
 	}
 )
 
+// Only the employee's own shifts for these dates: HRMS refuses any other (v16)
+// or marks the attendance under it (v15). One that applies on every date is
+// filled in.
+const requestShifts = createResource({
+	url: "nepal_hrms.api.attendance.get_attendance_request_shifts",
+	onSuccess(data) {
+		const field = formFields.data?.find((f) => f.fieldname === "shift")
+		const shifts = data?.shifts || []
+		if (field) field.linkFilters = shifts.length ? { name: ["in", shifts] } : undefined
+		const current = attendanceRequest.value.shift
+		if (shifts.length && current && !shifts.includes(current)) {
+			attendanceRequest.value.shift = data.suggested || ""
+		} else if (!current && data?.suggested) {
+			attendanceRequest.value.shift = data.suggested
+		}
+	},
+})
+
+watch(
+	() => [
+		attendanceRequest.value.from_date,
+		attendanceRequest.value.to_date,
+		attendanceRequest.value.include_holidays,
+		!!formFields.data,
+	],
+	([from_date, to_date, include_holidays, hasFields]) => {
+		// A saved request is read as it is; its shift was checked on save.
+		if (props.id || !hasFields || !from_date) return
+		requestShifts.submit({
+			from_date,
+			to_date: to_date || from_date,
+			include_holidays: include_holidays ? 1 : 0,
+		})
+	},
+	{ immediate: true }
+)
+
 watch(
 	() => attendanceRequest.value.half_day,
 	(half_day) => {

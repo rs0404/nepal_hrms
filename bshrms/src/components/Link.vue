@@ -96,4 +96,13 @@ watch(
 	},
 	{ immediate: true }
 )
+
+// Filters set after the field mounted (e.g. once the form knows the dates)
+// must reach the options, or the list keeps what it first loaded.
+watch(
+	() => JSON.stringify(props.filters || {}),
+	(now, before) => {
+		if (now !== before) reloadOptions(searchText.value)
+	}
+)
 </script>
