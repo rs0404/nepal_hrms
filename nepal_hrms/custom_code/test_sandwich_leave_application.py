@@ -20,8 +20,10 @@ class TestEvaluateLeaveSandwich(TestCase):
 		from_date,
 		to_date,
 		current_leave=None,
+		taken_holidays=(),
 	):
 		holiday_set = {getdate(d) for d in holidays}
+		taken_set = {getdate(d) for d in taken_holidays}
 
 		def _is_holiday(_employee, day):
 			return getdate(day) in holiday_set
@@ -50,6 +52,9 @@ class TestEvaluateLeaveSandwich(TestCase):
 		), patch(
 			"nepal_hrms.custom_code.sandwich_leave.day_is_full_leave_or_absent_for_sandwich",
 			side_effect=_anchor,
+		), patch(
+			"nepal_hrms.custom_code.sandwich_leave.holiday_already_taken",
+			side_effect=lambda _employee, day: getdate(day) in taken_set,
 		):
 			return evaluate_leave_sandwich(
 				"EMP-001", from_date, to_date, current_leave=current_leave
@@ -167,3 +172,29 @@ class TestEvaluateLeaveSandwich(TestCase):
 		self.assertEqual(
 			result["uncovered_holidays"], ["2026-07-25", "2026-07-26"]
 		)
+
+	def test_weekend_already_on_leave_is_not_uncovered(self):
+		"""HR-LAP-2026-00529-like: Mon-Fri leave, the weekend on its own approved
+		leave, then a new Mon-Fri leave. Nothing between them is left uncovered."""
+		result = self._run(
+			holidays=[date(2026, 11, 28), date(2026, 11, 29)],
+			leave_anchor_days=[date(2026, 11, 27)],
+			from_date=date(2026, 11, 30),
+			to_date=date(2026, 12, 4),
+			current_leave={"from_date": date(2026, 11, 30), "to_date": date(2026, 12, 4)},
+			taken_holidays=[date(2026, 11, 28), date(2026, 11, 29)],
+		)
+		self.assertFalse(result["violation"])
+		self.assertEqual(result["uncovered_holidays"], [])
+
+	def test_only_the_untaken_weekend_day_is_uncovered(self):
+		result = self._run(
+			holidays=[date(2026, 11, 28), date(2026, 11, 29)],
+			leave_anchor_days=[date(2026, 11, 27)],
+			from_date=date(2026, 11, 30),
+			to_date=date(2026, 12, 4),
+			current_leave={"from_date": date(2026, 11, 30), "to_date": date(2026, 12, 4)},
+			taken_holidays=[date(2026, 11, 28)],
+		)
+		self.assertTrue(result["violation"])
+		self.assertEqual(result["uncovered_holidays"], ["2026-11-29"])

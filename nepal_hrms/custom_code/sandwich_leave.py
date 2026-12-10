@@ -30,6 +30,13 @@ def day_is_full_leave_or_absent_for_sandwich(employee, date_obj, current_leave=N
 	return _day_is_full_leave_or_absent(employee, day)
 
 
+def holiday_already_taken(employee, date_obj):
+	"""The holiday itself already counts as leave or absence (approved leave, or
+	On Leave / Absent attendance), so it is charged once already and nothing is
+	left uncovered."""
+	return _day_is_full_leave_or_absent(employee, getdate(date_obj))
+
+
 def _current_leave_payload(doc):
 	if not doc:
 		return None
@@ -98,6 +105,7 @@ def evaluate_leave_sandwich(employee, from_date, to_date, current_leave=None):
 				anchored_here
 				and day_is_full_leave_or_absent_for_sandwich(employee, prev_wd, leave_ctx)
 				and day_is_full_leave_or_absent_for_sandwich(employee, next_wd, leave_ctx)
+				and not holiday_already_taken(employee, day)
 			):
 				uncovered.append(day)
 		day = add_days(day, 1)

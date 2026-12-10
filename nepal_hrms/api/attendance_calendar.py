@@ -1659,7 +1659,20 @@ def check_leave_sandwich(from_date: str, to_date: str) -> dict:
 		return {"enabled": True, "violation": False, "warning": False, "escape": True}
 
 	block = bool(settings.block_sandwich_leave_application)
-	result = evaluate_leave_sandwich(employee, from_d, to_d, current_leave=None)
+	# The dates being applied for count as leave, as they do when the
+	# application is saved; without them the precheck missed every sandwich this
+	# application itself would close, and the user only learnt on submit.
+	result = evaluate_leave_sandwich(
+		employee,
+		from_d,
+		to_d,
+		current_leave={
+			"from_date": from_d,
+			"to_date": to_d,
+			"half_day": cint(half_day),
+			"half_day_date": half_day_date,
+		},
+	)
 
 	message = None
 	if result["violation"]:
