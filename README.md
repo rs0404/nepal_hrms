@@ -369,6 +369,7 @@ Nepal HRMS is free software under the **GNU General Public License v3 or later**
 ## Related docs
 
 - [Attendance & Report BS](docs/attendance.md)
+- [Salary Structure Guide](docs/salary-structure-guide.md)
 - [OOO Work flow](docs/ooo_attendance_flow.md)
 - [Upstream Nepal Compliance sync](docs/upstream-sync.md)
 - [Pre-release notes](PRE-RELEASE.md)
