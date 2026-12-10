@@ -47,7 +47,17 @@ const request = ref(
 			}
 )
 
-const HIDDEN_ON_CREATE = ["employee", "employee_name", "department", "leave_allocation", "amended_from"]
+const HIDDEN_ON_CREATE = [
+	"employee",
+	"employee_name",
+	"department",
+	"leave_allocation",
+	"amended_from",
+	"status",
+	"custom_rejection_reason",
+]
+// The approver decides these from Team Requests; the employee only reads them.
+const DECISION_FIELDS = ["status", "custom_rejection_reason"]
 
 const formFields = createResource({
 	url: "hrms.api.get_doctype_fields",
@@ -56,12 +66,16 @@ const formFields = createResource({
 	transform(data) {
 		return data
 			.filter((field) => props.id || !HIDDEN_ON_CREATE.includes(field.fieldname))
-			.map((field) =>
+			.map((field) => {
 				// Only a compensatory leave type can be claimed for a worked holiday.
-				field.fieldname === "leave_type"
-					? { ...field, linkFilters: { is_compensatory: 1 }, reqd: 1 }
-					: field
-			)
+				if (field.fieldname === "leave_type") {
+					return { ...field, linkFilters: { is_compensatory: 1 }, reqd: 1 }
+				}
+				if (DECISION_FIELDS.includes(field.fieldname)) {
+					return { ...field, read_only: 1, reqd: 0, mandatory_depends_on: "" }
+				}
+				return field
+			})
 	},
 })
 
@@ -89,5 +103,6 @@ watch(
 
 function validateForm() {
 	request.value.employee = employee.data.name
+	if (!request.value.status) request.value.status = "Open"
 }
 </script>

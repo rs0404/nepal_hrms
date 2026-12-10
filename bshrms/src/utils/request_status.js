@@ -4,9 +4,12 @@
 // Rejected -- "Submitted" told the employee nothing. Drafts read Pending, and a
 // draft already decided says so: nothing is final until it is submitted.
 
-// A rejected Attendance Request is final as a draft; it is never submitted.
+// A rejected Attendance Request or Compensatory Leave Request is final as a
+// draft; it is never submitted.
+const FINAL_WHEN_REJECTED = ["Attendance Request", "Compensatory Leave Request"]
+
 export function isFinalDraft(doc) {
-	return doc?.doctype === "Attendance Request" && doc?.status === "Rejected"
+	return FINAL_WHEN_REJECTED.includes(doc?.doctype) && doc?.status === "Rejected"
 }
 
 export function isAwaitingSubmit(doc) {

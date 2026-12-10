@@ -12,6 +12,30 @@ SALARY_COMPONENT_DEDUCTION_FLAGS = [
 	{"fieldname": "custom_skip_tax_projection", "label": "Varies Month to Month (Don't Project for Tax)", "fieldtype": "Check", "insert_after": "custom_taken_from_earnings", "depends_on": "eval:doc.type == 'Deduction'", "description": "Income tax estimates the year by repeating each tax-exempt deduction for every remaining month. Tick this when the amount is not the same every month, so only the months that actually happened count."},
 ]
 
+# Also created by the patch that backfills them, which runs before after_migrate.
+COMPENSATORY_LEAVE_STATUS_FIELDS = [
+	{
+		"fieldname": "status",
+		"label": "Status",
+		"fieldtype": "Select",
+		"options": "Open\nApproved\nRejected",
+		"default": "Open",
+		"insert_after": "reason",
+		"in_list_view": 1,
+		"in_standard_filter": 1,
+		"allow_on_submit": 1,
+	},
+	{
+		"fieldname": "custom_rejection_reason",
+		"label": "Rejection Reason",
+		"fieldtype": "Small Text",
+		"insert_after": "status",
+		"depends_on": "eval:doc.status=='Rejected'",
+		"mandatory_depends_on": "eval:doc.status=='Rejected'",
+		"allow_on_submit": 1,
+	},
+]
+
 
 def create_custom_fields():
 	custom_fields = {
@@ -217,6 +241,9 @@ def create_custom_fields():
 		"Compensatory Leave Request": [
 			{"fieldname": "work_from_date_bs", "label": "Work From Date BS", "fieldtype": "Data", "insert_after": "work_from_date", "allow_on_submit": 1},
 			{"fieldname": "work_end_date_bs", "label": "Work End Date BS", "fieldtype": "Data", "insert_after": "work_end_date", "allow_on_submit": 1},
+			# Same Open / Approved / Rejected decision as Attendance Request, so the
+			# request can sit in the PWA's team queue. Submitting grants the leave.
+			*COMPENSATORY_LEAVE_STATUS_FIELDS,
 		],
 		"Attendance Request": [
 			{"fieldname": "from_date_bs", "label": "From Date BS", "fieldtype": "Data", "insert_after": "from_date", "allow_on_submit": 1},

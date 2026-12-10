@@ -93,13 +93,37 @@ def before_submit_shift_request(doc, method=None):
 	)
 
 
-def before_submit_compensatory_leave_request(doc, method=None):
-	"""Submitting the request is what grants the leave, so it is the approval."""
-	if doc.flags.ignore_permissions:
-		return
+def _assert_can_approve_compensatory_leave(doc):
 	assert_can_approve(
 		doc.employee,
 		_("Compensatory Leave Request"),
 		kind=LEAVE,
 		on_date=doc.work_from_date,
 	)
+
+
+def validate_compensatory_leave_request(doc, method=None):
+	"""Open / Approved / Rejected, as on Attendance Request. A rejection is final as a draft."""
+	if not doc.meta.has_field("status"):
+		return
+	if not doc.status:
+		doc.status = "Open"
+	if doc.status == "Rejected" and not (doc.get("custom_rejection_reason") or "").strip():
+		frappe.throw(_("Rejection Reason is required when status is Rejected"))
+	if doc.status != "Rejected" and doc.meta.has_field("custom_rejection_reason"):
+		doc.custom_rejection_reason = None
+	# Deciding is the approver chain's call. Checked only when the decision
+	# changes, so later system saves of a decided request pass.
+	if not doc.flags.ignore_permissions and _decision_changed(doc):
+		_assert_can_approve_compensatory_leave(doc)
+
+
+def before_submit_compensatory_leave_request(doc, method=None):
+	"""Submitting the request is what grants the leave, so it is the approval."""
+	if not doc.flags.ignore_permissions:
+		_assert_can_approve_compensatory_leave(doc)
+	if doc.meta.has_field("status"):
+		if doc.status == "Rejected":
+			frappe.throw(_("Cannot submit a Rejected Compensatory Leave Request"))
+		# Submitting an Open request implies approval.
+		doc.status = "Approved"

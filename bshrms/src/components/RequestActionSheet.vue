@@ -467,6 +467,7 @@ const COMMENTABLE_DOCTYPES = [
 	"Leave Application",
 	"Attendance Request",
 	"Shift Request",
+	"Compensatory Leave Request",
 	"Expense Claim",
 	...CNR_DOCTYPES,
 ]
@@ -474,7 +475,13 @@ const COMMENTABLE_DOCTYPES = [
 // Decided in two steps (Approve / Reject, then Submit) through team_requests,
 // which checks the approver chain itself. Expense Claims, and doctypes running
 // a workflow, keep their own flow.
-const TEAM_DOCTYPES = ["Leave Application", "Attendance Request", "Shift Request", ...CNR_DOCTYPES]
+const TEAM_DOCTYPES = [
+	"Leave Application",
+	"Attendance Request",
+	"Shift Request",
+	"Compensatory Leave Request",
+	...CNR_DOCTYPES,
+]
 
 const teamFlow = computed(() => {
 	if (!TEAM_DOCTYPES.includes(props.modelValue.doctype)) return false

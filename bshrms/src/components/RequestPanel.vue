@@ -254,6 +254,7 @@ import {
 } from "@/data/attendance"
 import { myClaims, teamClaims } from "@/data/claims"
 import { myLeaves } from "@/data/leaves"
+import { myCompensatoryLeaves } from "@/data/compensatory_leaves"
 import { recentlyApprovedTeamRequests } from "@/data/request_dashboard"
 import { teamPendingRequests } from "@/data/team_requests"
 import {
@@ -269,6 +270,7 @@ import LeaveRequestItem from "@/components/LeaveRequestItem.vue"
 import ShiftRequestItem from "@/components/ShiftRequestItem.vue"
 import OOOApprovalItem from "@/components/OOOApprovalItem.vue"
 import CnrApplicationItem from "@/components/CnrApplicationItem.vue"
+import CompensatoryLeaveItem from "@/components/CompensatoryLeaveItem.vue"
 
 import { useListUpdate } from "@/composables/realtime"
 
@@ -291,6 +293,7 @@ const TAB_BUTTONS = ["My Requests", "Team Requests", "OOO Approvals"]
 const myRequests = computed(() =>
 	updateRequestDetails(
 		myLeaves,
+		myCompensatoryLeaves,
 		myClaims,
 		myShiftRequests,
 		myAttendanceRequests,
@@ -413,6 +416,7 @@ const BULK_DOCTYPES = [
 	"Late Entry Application",
 	"Early Exit Application",
 	"Out of Office Application",
+	"Compensatory Leave Request",
 ]
 
 const selecting = ref(false)
@@ -543,6 +547,7 @@ function updateRequestDetails(...resources) {
 		"Late Entry Application": CnrApplicationItem,
 		"Early Exit Application": CnrApplicationItem,
 		"Out of Office Application": CnrApplicationItem,
+		"Compensatory Leave Request": CompensatoryLeaveItem,
 	}
 	requests.forEach((request) => {
 		request.component = markRaw(componentMap[request.doctype] || CnrApplicationItem)
@@ -626,6 +631,11 @@ onMounted(() => {
 	})
 	useListUpdate(socket, "Attendance Request", () => {
 		myAttendanceRequests.reload()
+		teamPendingRequests.reload()
+		recentlyApprovedTeamRequests.reload()
+	})
+	useListUpdate(socket, "Compensatory Leave Request", () => {
+		myCompensatoryLeaves.reload()
 		teamPendingRequests.reload()
 		recentlyApprovedTeamRequests.reload()
 	})

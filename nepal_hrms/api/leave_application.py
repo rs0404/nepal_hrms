@@ -508,3 +508,47 @@ def create_leave_applications(
 		names.append(doc.name)
 
 	return {"ok": True, "names": names, "count": len(names)}
+
+
+COMPENSATORY_LEAVE_FIELDS = (
+	"name",
+	"employee",
+	"employee_name",
+	"leave_type",
+	"work_from_date",
+	"work_end_date",
+	"half_day",
+	"half_day_date",
+	"reason",
+	"status",
+	"custom_rejection_reason",
+	"leave_allocation",
+	"docstatus",
+	"creation",
+	"modified",
+	"owner",
+)
+
+
+@frappe.whitelist()
+def get_my_compensatory_leave_requests(limit: int = 10):
+	"""The session employee's own Compensatory Leave Requests, for the Request Panel.
+
+	Read here rather than through get_list: an employee may hold no read
+	permission on the doctype, and these are their own records.
+	"""
+	employee = _session_employee()
+	if not employee:
+		return []
+	meta = frappe.get_meta("Compensatory Leave Request")
+	return frappe.get_all(
+		"Compensatory Leave Request",
+		filters={"employee": employee, "docstatus": ["<", 2]},
+		fields=[
+			f
+			for f in COMPENSATORY_LEAVE_FIELDS
+			if f in ("name", "docstatus", "creation", "modified", "owner") or meta.has_field(f)
+		],
+		order_by="modified desc",
+		limit_page_length=max(1, min(cint(limit) or 10, 50)),
+	)

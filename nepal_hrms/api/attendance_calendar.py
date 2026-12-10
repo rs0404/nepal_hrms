@@ -1433,6 +1433,7 @@ _REASON_FIELDS = {
 	"Late Entry Application": ("reason",),
 	"Early Exit Application": ("reason",),
 	"Out of Office Application": ("reason",),
+	"Compensatory Leave Request": ("reason",),
 }
 
 
@@ -1579,6 +1580,28 @@ def get_attendance_related_applications(employee=None, attendance_date=None, att
 			app,
 		)
 
+	# Compensatory leave claimed for working this day. Submitted means approved;
+	# the status field may be missing on a site that has not migrated yet.
+	clr_meta = frappe.get_meta("Compensatory Leave Request")
+	clr_has_status = clr_meta.has_field("status")
+	for app in frappe.get_all(
+		"Compensatory Leave Request",
+		filters={
+			"employee": employee,
+			"docstatus": ["<", 2],
+			"work_from_date": ["<=", day],
+			"work_end_date": [">=", day],
+		},
+		fields=["name", "docstatus"]
+		+ (["status"] if clr_has_status else [])
+		+ _reason_fieldnames("Compensatory Leave Request"),
+	):
+		if cint(app.docstatus) == 1:
+			status = "Approved"
+		else:
+			status = app.get("status") if app.get("status") in ("Approved", "Rejected") else "Open"
+		_add("Compensatory Leave Request", app.name, app.name, status, app)
+
 	for doctype in (
 		"Late Entry Application",
 		"Early Exit Application",
@@ -1628,7 +1651,7 @@ def get_attendance_related_applications(employee=None, attendance_date=None, att
 
 
 @frappe.whitelist()
-def check_leave_sandwich(from_date: str, to_date: str) -> dict:
+def check_leave_sandwich(from_date: str, to_date: str, half_day=0, half_day_date: str | None = None) -> dict:
 	"""
 	Non-blocking sandwich-rule precheck for the bshrms calendar leave flow.
 

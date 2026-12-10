@@ -67,6 +67,7 @@ import {
 	SHIFT_REQUEST_FIELDS,
 	SHIFT_FIELDS,
 	CNR_APPLICATION_FIELDS,
+	COMPENSATORY_LEAVE_FIELDS,
 } from "@/data/config/requestSummaryFields"
 
 const __ = inject("$translate")
@@ -132,6 +133,7 @@ const fieldsMap = {
 	"Late Entry Application": CNR_APPLICATION_FIELDS,
 	"Early Exit Application": CNR_APPLICATION_FIELDS,
 	"Out of Office Application": CNR_APPLICATION_FIELDS,
+	"Compensatory Leave Request": COMPENSATORY_LEAVE_FIELDS,
 }
 
 const isRequestModalOpen = ref(false)

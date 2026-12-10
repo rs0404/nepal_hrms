@@ -182,7 +182,8 @@ doc_events = {
 		"before_submit": "nepal_hrms.custom_code.approval_hooks.before_submit_shift_request",
 	},
 	"Compensatory Leave Request": {
-		"before_submit": "nepal_hrms.custom_code.approval_hooks.before_submit_compensatory_leave_request",
+		"validate": "nepal_hrms.custom_code.approval_hooks.validate_compensatory_leave_request",
+		"before_submit":"nepal_hrms.custom_code.approval_hooks.before_submit_compensatory_leave_request",
 	},
 	"HR Settings": {
 		"on_update": "nepal_hrms.custom_code.approval_hooks.sync_self_leave_approval_from_hr_settings",

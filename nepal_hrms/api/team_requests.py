@@ -102,6 +102,32 @@ SPECS = {
 			"owner",
 		],
 	},
+	# Submitting grants the leave. A rejected one is final as a draft, like an
+	# Attendance Request: there is no allocation to create.
+	"Compensatory Leave Request": {
+		"kind": LEAVE,
+		"date": "work_from_date",
+		"undecided": "Open",
+		"decided": ("Approved",),
+		"fields": [
+			"name",
+			"employee",
+			"employee_name",
+			"leave_type",
+			"work_from_date",
+			"work_end_date",
+			"half_day",
+			"half_day_date",
+			"reason",
+			"status",
+			"custom_rejection_reason",
+			"leave_allocation",
+			"docstatus",
+			"creation",
+			"modified",
+			"owner",
+		],
+	},
 	"Shift Request": {
 		"kind": SHIFT,
 		"date": "from_date",
@@ -154,6 +180,9 @@ def _can_decide(doc):
 
 	from nepal_hrms.custom_code.approval_authority import can_approve
 
+	if doc.doctype == "Compensatory Leave Request":
+		# Same rule as its before_submit hook.
+		return can_approve(doc.employee, LEAVE, doc.work_from_date)
 	if doc.doctype == "Leave Application":
 		from nepal_hrms.custom_code.approval_hooks import _prevent_self_leave_approval
 
@@ -195,6 +224,10 @@ def get_team_pending_requests(limit=50):
 		if not employees or not frappe.db.exists("DocType", doctype):
 			continue
 		meta = frappe.get_meta(doctype)
+		# Compensatory Leave Request's status is a custom field; until it is made,
+		# filtering on it would fail the whole queue.
+		if not meta.has_field("status"):
+			continue
 		statuses = [spec["undecided"], *spec["decided"]]
 		# The queue is narrowed to the user's own team above, and someone higher
 		# up the chain may hold no permission on these documents.

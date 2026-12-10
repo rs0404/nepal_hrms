@@ -175,6 +175,61 @@ export const ATTENDANCE_REQUEST_FIELDS = [
 	},
 ]
 
+export const COMPENSATORY_LEAVE_FIELDS = [
+	{
+		fieldname: "name",
+		label: "ID",
+		fieldtype: "Data",
+	},
+	{
+		fieldname: "leave_type",
+		label: "Leave Type",
+		fieldtype: "Link",
+	},
+	{
+		fieldname: "work_dates",
+		label: "Worked On",
+		fieldtype: "DateRange",
+		fromField: "work_from_date",
+		toField: "work_end_date",
+	},
+	{
+		fieldname: "half_day",
+		label: "Half Day",
+		fieldtype: "Check",
+	},
+	{
+		fieldname: "half_day_date",
+		label: "Half Day Date",
+		fieldtype: "Date",
+	},
+	{
+		fieldname: "reason",
+		label: "Reason",
+		fieldtype: "Small Text",
+	},
+	{
+		fieldname: "status",
+		label: "Status",
+		fieldtype: "Select",
+	},
+	{
+		fieldname: "custom_rejection_reason",
+		label: "Rejection Reason",
+		fieldtype: "Small Text",
+	},
+	{
+		fieldname: "leave_allocation",
+		label: "Leave Allocation",
+		fieldtype: "Link",
+	},
+	{
+		fieldname: "employee",
+		label: "Employee",
+		fieldtype: "Link",
+	},
+]
+
 export const SHIFT_FIELDS = [
 	{
 		fieldname: "name",

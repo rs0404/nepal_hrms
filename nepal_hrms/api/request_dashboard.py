@@ -54,6 +54,22 @@ REQUEST_FIELDS = {
 		"creation",
 		"modified",
 	],
+	"Compensatory Leave Request": [
+		"name",
+		"employee",
+		"employee_name",
+		"leave_type",
+		"work_from_date",
+		"work_end_date",
+		"half_day",
+		"half_day_date",
+		"reason",
+		"status",
+		"leave_allocation",
+		"docstatus",
+		"creation",
+		"modified",
+	],
 	"Attendance Request": [
 		"name",
 		"employee",
@@ -96,6 +112,10 @@ def _approved_filters(doctype):
 	filters = {"docstatus": ["<", 2]}
 	if doctype == "Expense Claim":
 		filters["approval_status"] = "Approved"
+	elif doctype == "Compensatory Leave Request":
+		# Submitting is what approves it (and grants the leave); a request
+		# submitted from Desk may carry no status at all.
+		filters["docstatus"] = 1
 	else:
 		filters["status"] = "Approved"
 
@@ -184,6 +204,7 @@ WITHDRAWABLE_DOCTYPES = (
 	"Out of Office Application",
 	"Attendance Request",
 	"Leave Application",
+	"Compensatory Leave Request",
 )
 UNDECIDED_STATUSES = ("", "Draft", "Open")
 
