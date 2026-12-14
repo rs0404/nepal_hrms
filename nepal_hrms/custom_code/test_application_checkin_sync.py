@@ -282,3 +282,97 @@ class TestApplicationLimits(TestCase):
 		)
 
 		_validate_cnr_application_deadline(doc)
+
+
+def _punch(hh, mm, log_type, kind="Normal"):
+	return _dict(time=datetime(2026, 11, 30, hh, mm), log_type=log_type, custom_attendance_type=kind)
+
+
+class TestPunchGapMatch(TestCase):
+	from datetime import timedelta as _td
+
+	day = datetime(2026, 11, 30).date()
+	logs = [_punch(9, 50, "IN"), _punch(14, 41, "OUT"), _punch(16, 56, "IN"), _punch(17, 17, "OUT")]
+
+	def _match(self, logs, start, end):
+		from nepal_hrms.custom_code.application_hooks import match_punch_gap
+
+		return match_punch_gap(logs, self.day, start, end, grace_mins=15)
+
+	def test_gap_matching_the_plan_gives_its_times(self):
+		self.assertEqual(
+			self._match(self.logs, self._td(hours=14, minutes=41), self._td(hours=16, minutes=56)),
+			(time(14, 41), time(16, 56)),
+		)
+
+	def test_gap_covering_half_the_plan_matches(self):
+		# Planned 14:00-17:00 (3 h); the 2.25 h gap covers more than half.
+		self.assertEqual(
+			self._match(self.logs, self._td(hours=14), self._td(hours=17)),
+			(time(14, 41), time(16, 56)),
+		)
+
+	def test_small_overlap_does_not_match(self):
+		# Planned 16:30-18:30; the gap overlaps 26 minutes of two hours.
+		self.assertIsNone(
+			self._match(self.logs, self._td(hours=16, minutes=30), self._td(hours=18, minutes=30))
+		)
+
+	def test_plan_outside_any_gap_does_not_match(self):
+		self.assertIsNone(self._match(self.logs, self._td(hours=1), self._td(hours=1, minutes=37)))
+
+	def test_largest_overlap_wins(self):
+		logs = [
+			_punch(9, 30, "IN"),
+			_punch(12, 0, "OUT"),
+			_punch(12, 20, "IN"),
+			_punch(13, 0, "OUT"),
+			_punch(14, 30, "IN"),
+			_punch(17, 30, "OUT"),
+		]
+		self.assertEqual(
+			self._match(logs, self._td(hours=12), self._td(hours=14)),
+			(time(13, 0), time(14, 30)),
+		)
+
+	def test_ooo_work_punches_are_not_gaps(self):
+		logs = [_punch(9, 50, "IN"), _punch(14, 41, "OUT", "OOO Work"), _punch(16, 56, "IN", "OOO Work")]
+		self.assertIsNone(
+			self._match(logs, self._td(hours=14, minutes=41), self._td(hours=16, minutes=56))
+		)
+
+	def test_no_plan_no_match(self):
+		self.assertIsNone(self._match(self.logs, None, None))
+
+
+class TestPunchGapAttendanceHours(TestCase):
+	def _computed(self):
+		return _dict(total_hours=5.21, ooo_hours=0, shift_name="Full Time 2", unpaired_in=False, status="Half Day")
+
+	@patch("nepal_hrms.overrides.attendance_override._status_from_hours", return_value="Present")
+	@patch("nepal_hrms.overrides.attendance_override.approved_punch_gap_ooo_hours")
+	def test_office_work_gap_lifts_hours_and_status(self, gap_hours, status_from_hours):
+		from nepal_hrms.overrides.attendance_override import _add_punch_gap_ooo_hours
+
+		gap_hours.return_value = _dict(total=2.25, office=2.25)
+		computed = self._computed()
+		_add_punch_gap_ooo_hours(computed, "EMP-1", "2026-11-30")
+
+		self.assertEqual(computed.total_hours, 7.46)
+		self.assertEqual(computed.ooo_hours, 2.25)
+		self.assertEqual(computed.status, "Present")
+		status_from_hours.assert_called_once_with(7.46, "Full Time 2")
+
+	@patch("nepal_hrms.overrides.attendance_override._status_from_hours")
+	@patch("nepal_hrms.overrides.attendance_override.approved_punch_gap_ooo_hours")
+	def test_personal_work_gap_is_not_worked_time(self, gap_hours, status_from_hours):
+		from nepal_hrms.overrides.attendance_override import _add_punch_gap_ooo_hours
+
+		gap_hours.return_value = _dict(total=1.5, office=0)
+		computed = self._computed()
+		_add_punch_gap_ooo_hours(computed, "EMP-1", "2026-11-30")
+
+		self.assertEqual(computed.total_hours, 5.21)
+		self.assertEqual(computed.ooo_hours, 1.5)
+		self.assertEqual(computed.status, "Half Day")
+		status_from_hours.assert_not_called()

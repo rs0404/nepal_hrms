@@ -19,6 +19,7 @@ from hrms.hr.doctype.employee_checkin.employee_checkin import (
 )
 from nepal_hrms.custom_code.attendance_policy import (
 	apply_late_early_to_attendance,
+	approved_punch_gap_ooo_hours,
 	calculate_ooo_hours_from_checkins,
 	compute_late_early_minutes,
 	get_approved_application,
@@ -421,6 +422,26 @@ def compute_hours_from_checkin_rows(rows, shift_name=None):
 	)
 
 
+def _add_punch_gap_ooo_hours(computed, employee, attendance_date):
+	"""Count approved OOO trips that were punched as an ordinary OUT / IN.
+
+	Only called on a day with no OOO Work punches, so an approved application's
+	hours there can only have come from a normal punch gap (see match_punch_gap).
+	The gap is outside every IN/OUT pair, so adding it never double counts. Office
+	Work is working time and lifts the day's hours and status; Personal Work is
+	recorded as OOO hours for payroll's paid-hours limit but is not worked time.
+	"""
+	gap = approved_punch_gap_ooo_hours(employee, attendance_date)
+	if not gap.total:
+		return
+	computed.ooo_hours = gap.total
+	if not gap.office:
+		return
+	computed.total_hours = round(flt(computed.total_hours) + gap.office, 2)
+	if not computed.unpaired_in:
+		computed.status = _status_from_hours(computed.total_hours, computed.shift_name)
+
+
 def compute_day_hours_from_checkins(employee, attendance_date):
 	"""Load a day's check-ins and compute countable hours / in / out / status."""
 	attendance_date = getdate(attendance_date)
@@ -449,6 +470,8 @@ def compute_day_hours_from_checkins(employee, attendance_date):
 	computed.ooo_hours = calculate_ooo_hours_from_checkins(
 		employee, attendance_date, approved_only=True
 	)
+	if not computed.has_ooo:
+		_add_punch_gap_ooo_hours(computed, employee, attendance_date)
 	computed.checkin_names = [row.name for row in rows]
 	return computed
 
@@ -519,6 +542,10 @@ def sync_attendance_hours_from_checkins(employee, attendance_date):
 	for key, val in values.items():
 		setattr(attendance, key, val)
 	apply_late_early_to_attendance(attendance)
+	if (attendance.status or "") == "Present" and hasattr(attendance, "half_day_status"):
+		# Leave rows returned above, so this only drops the other-half verdict a
+		# Half Day left behind; on a Present day it would still draw a ½ mark.
+		attendance.half_day_status = None
 
 	values["status"] = attendance.status
 	values["late_entry"] = cint(attendance.late_entry)

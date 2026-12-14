@@ -1087,6 +1087,28 @@ def calculate_ooo_hours_from_checkins(employee, attendance_date, approved_only=T
 	return flt(total_hours, 2)
 
 
+def approved_punch_gap_ooo_hours(employee, attendance_date):
+	"""Hours on a day's approved, submitted OOO applications, total and Office Work.
+
+	Meant for a day with no OOO Work punches, where those hours were timed from a
+	normal OUT / IN gap. Returns frappe._dict(total=..., office=...).
+	"""
+	rows = frappe.get_all(
+		"Out of Office Application",
+		filters={
+			"employee": employee,
+			"attendance_date": getdate(attendance_date),
+			"status": "Approved",
+			"docstatus": 1,
+			"total_hours": [">", 0],
+		},
+		fields=["total_hours", "type_of_work"],
+	)
+	total = sum(flt(r.total_hours) for r in rows)
+	office = sum(flt(r.total_hours) for r in rows if r.type_of_work == "Office Work")
+	return frappe._dict(total=flt(total, 2), office=flt(office, 2))
+
+
 def max_out_in_gap_mins(checkins) -> int:
 	"""Return the largest gap in minutes between an OUT and the next IN."""
 	if not checkins:

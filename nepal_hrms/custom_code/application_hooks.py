@@ -281,6 +281,54 @@ def sync_cnr_application_from_checkin(doc, method=None):
 	)
 
 
+def match_punch_gap(logs, day, estimated_from, estimated_to, grace_mins=None):
+	"""The normal OUT -> IN gap that an OOO's planned window describes.
+
+	People often step out on an ordinary punch instead of an OOO Work one. The gap
+	between that OUT and the next IN is then the trip itself. A gap matches when it
+	covers at least half the planned window, or when both its ends fall within the
+	C&R grace of the planned ends. Of several matches the largest overlap wins.
+	Returns (from_time, to_time) as times of day, or None.
+	"""
+	if not estimated_from or not estimated_to:
+		return None
+	base = get_datetime(f"{getdate(day)} 00:00:00")
+	planned_from = base + get_timedelta(str(estimated_from))
+	planned_to = base + get_timedelta(str(estimated_to))
+	window = (planned_to - planned_from).total_seconds()
+	if window <= 0:
+		return None
+	if grace_mins is None:
+		grace_mins = cint(getattr(get_hr_settings(), "late_early_grace_mins", None) or 15)
+	grace = grace_mins * 60
+
+	best, best_overlap = None, 0
+	last_out = None
+	for log in logs:
+		if (getattr(log, "custom_attendance_type", None) or "Normal") != "Normal":
+			continue
+		when = get_datetime(log.time)
+		if log.log_type == "OUT":
+			last_out = when
+			continue
+		if log.log_type != "IN" or not last_out:
+			continue
+		gap_from, gap_to, last_out = last_out, when, None
+		overlap = (min(gap_to, planned_to) - max(gap_from, planned_from)).total_seconds()
+		if overlap <= 0:
+			continue
+		ends_close = (
+			abs((gap_from - planned_from).total_seconds()) <= grace
+			and abs((gap_to - planned_to).total_seconds()) <= grace
+		)
+		if (overlap >= window / 2 or ends_close) and overlap > best_overlap:
+			best, best_overlap = (gap_from, gap_to), overlap
+
+	if not best:
+		return None
+	return tuple(t.time().replace(microsecond=0) for t in best)
+
+
 def _fill_actuals_from_existing_checkins(doc):
 	"""Backfill exact times when an application is filed after check-ins."""
 	if not doc.employee or not doc.attendance_date:
@@ -333,6 +381,20 @@ def _fill_actuals_from_existing_checkins(doc):
 			or getattr(log, "custom_ooo_application", None) == doc.name
 		)
 	]
+	if not any(
+		(log.custom_attendance_type or "Normal") == "OOO Work" for log in logs
+	):
+		gap = match_punch_gap(
+			logs,
+			day,
+			getattr(doc, "estimated_from_time", None),
+			getattr(doc, "estimated_to_time", None),
+		)
+		if gap:
+			doc.from_time, doc.to_time = gap
+			doc.total_hours = flt(_hours_between(doc.to_time, doc.from_time), 2)
+			return
+
 	start = next((log for log in ooo_logs if log.log_type == "IN"), None)
 	end = next(
 		(
@@ -615,8 +677,34 @@ def on_submit_ooo_application(doc, method=None):
 			)
 	elif flt(doc.total_hours) > 0:
 		set_attendance_ooo_hours(doc.employee, doc.attendance_date, hours=flt(doc.total_hours, 2))
+	_resync_punch_gap_attendance(doc)
 	sync_attendance_after_application(doc)
 
 
 def on_cancel_ooo_application(doc, method=None):
+	_resync_punch_gap_attendance(doc)
 	sync_attendance_after_application(doc)
+
+
+def _resync_punch_gap_attendance(doc):
+	"""Re-read the day's hours when this OOO was timed from a normal punch gap.
+
+	With OOO Work punches the punch approval already rewrites the day. Without them
+	the approved application is the only record of the trip, so the day's hours and
+	status are rebuilt here (and again on cancel, which takes the hours back out).
+	"""
+	if not flt(doc.total_hours) or not doc.employee or not doc.attendance_date:
+		return
+	day = getdate(doc.attendance_date)
+	if frappe.db.exists(
+		"Employee Checkin",
+		{
+			"employee": doc.employee,
+			"time": ["between", [f"{day} 00:00:00", f"{day} 23:59:59"]],
+			"custom_attendance_type": "OOO Work",
+		},
+	):
+		return
+	from nepal_hrms.overrides.attendance_override import sync_attendance_hours_from_checkins
+
+	sync_attendance_hours_from_checkins(doc.employee, day)
