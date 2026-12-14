@@ -10,6 +10,11 @@
   "column_break_display",
   "show_working_hours_in_attendance",
   "show_application_reason_on_sheet_hover",
+  "missed_checkout_section",
+  "auto_correct_missed_checkout",
+  "missed_checkout_window_mins",
+  "column_break_missed_checkout",
+  "notify_missed_checkout_on_raven",
   "late_early_enable_section",
   "enable_late_early_penalty",
   "excuse_late_early_on_attendance_request",
@@ -194,6 +199,38 @@
    "fieldtype": "Check",
    "label": "Show Application Reason on Attendance Sheet Hover",
    "description": "When enabled, hovering a Late Entry, Early Exit, Out of Office, Attendance Request, or Leave Application in the Monthly Attendance Sheet BS popup shows the reason."
+  },
+  {
+   "fieldname": "missed_checkout_section",
+   "fieldtype": "Section Break",
+   "label": "Missed Check-out"
+  },
+  {
+   "fieldname": "auto_correct_missed_checkout",
+   "fieldtype": "Check",
+   "label": "Treat a Late Second IN as Check-out",
+   "default": "1",
+   "description": "When a shift has only two punches, both IN, and the second is near the shift end, the second is changed to OUT before attendance is marked, so the day is not marked Absent."
+  },
+  {
+   "fieldname": "missed_checkout_window_mins",
+   "fieldtype": "Int",
+   "label": "Minutes Before Shift End",
+   "default": "60",
+   "depends_on": "auto_correct_missed_checkout",
+   "description": "The second IN counts as a check-out from this many minutes before the shift end until the shift's check-out window closes."
+  },
+  {
+   "fieldname": "column_break_missed_checkout",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "notify_missed_checkout_on_raven",
+   "fieldtype": "Check",
+   "label": "Send Raven Message to the Employee",
+   "default": "1",
+   "depends_on": "auto_correct_missed_checkout",
+   "description": "Sent from the Raven bot set on the Notifications tab."
   },
   {
    "fieldname": "late_early_enable_section",
@@ -1160,7 +1197,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-11-27 12:00:00.000000",
+ "modified": "2026-12-15 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Nepal HRMS",
  "name": "Nepal HRMS Settings",
