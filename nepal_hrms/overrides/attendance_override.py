@@ -25,6 +25,7 @@ from nepal_hrms.custom_code.attendance_policy import (
 	get_approved_application,
 	get_attendance_for_employee_date,
 	get_hr_settings,
+	sync_month_pool_penalties,
 )
 
 
@@ -563,8 +564,15 @@ def sync_attendance_hours_from_checkins(employee, attendance_date):
 	):
 		if meta.has_field(field):
 			values[field] = getattr(attendance, field, None)
+	if meta.has_field("custom_cnr_pool_penalty"):
+		# Payroll charges from this mark, not from the status. Left unwritten, a day
+		# that an approved OOO lifted to Present kept the ½P its late punch earned.
+		values["custom_cnr_pool_penalty"] = getattr(attendance, "custom_cnr_pool_penalty", None) or ""
 
 	frappe.db.set_value("Attendance", attendance_name, values, update_modified=True)
+	# This day's pool membership can move the Nth-day ½P to another day in the
+	# period, as Recheck Attendance does.
+	sync_month_pool_penalties(employee, attendance_date, current_name=attendance_name)
 
 	for checkin_name in computed.checkin_names:
 		frappe.db.set_value(
