@@ -6,6 +6,19 @@
 NOT_OOO = 'doc.get("custom_attendance_type") != "OOO Work"'
 IS_OOO = 'doc.get("custom_attendance_type") == "OOO Work"'
 
+# One message per attendance day. The status message carries the punch times,
+# hours and any late / early, so a late, early-leaving day is one message, not
+# three. Late / Early events only fire for a status that has no message here.
+DAY_STATUSES = ("Present", "Absent", "Half Day", "Work From Home")
+DAY_DETAIL = (
+	"{% if doc.in_time %} · {{ (doc.in_time|string)[11:16] }}–"
+	"{{ (doc.out_time|string)[11:16] if doc.out_time else '?' }}{% endif %}"
+	"{% if doc.working_hours %} · {{ '%.1f'|format(doc.working_hours) }} h{% endif %}"
+	"{% if doc.late_entry %} · late{% if doc.custom_late_mins %} {{ doc.custom_late_mins }} min{% endif %}{% endif %}"
+	"{% if doc.early_exit %} · left early{% if doc.custom_early_mins %} {{ doc.custom_early_mins }} min{% endif %}{% endif %}"
+)
+NOT_DAY_STATUS = f"doc.status not in {DAY_STATUSES!r}"
+
 NOTIFICATION_EVENTS = [
 	{
 		"key": "checkin_in",
@@ -45,7 +58,7 @@ NOTIFICATION_EVENTS = [
 		"document_type": "Attendance",
 		"send_alert_on": "Submit",
 		"condition": 'doc.status == "Present"',
-		"message": "**Present:** {{ doc.employee_name }} on {{ doc.attendance_date }}",
+		"message": "**Present** · {{ doc.employee_name }} · {{ doc.attendance_date }}" + DAY_DETAIL,
 	},
 	{
 		"key": "attendance_absent",
@@ -53,7 +66,7 @@ NOTIFICATION_EVENTS = [
 		"document_type": "Attendance",
 		"send_alert_on": "Submit",
 		"condition": 'doc.status == "Absent"',
-		"message": "**Absent:** {{ doc.employee_name }} on {{ doc.attendance_date }}",
+		"message": "**Absent** · {{ doc.employee_name }} · {{ doc.attendance_date }}" + DAY_DETAIL,
 	},
 	{
 		"key": "attendance_half_day",
@@ -61,7 +74,7 @@ NOTIFICATION_EVENTS = [
 		"document_type": "Attendance",
 		"send_alert_on": "Submit",
 		"condition": 'doc.status == "Half Day"',
-		"message": "**Half Day:** {{ doc.employee_name }} on {{ doc.attendance_date }}",
+		"message": "**Half Day** · {{ doc.employee_name }} · {{ doc.attendance_date }}" + DAY_DETAIL,
 	},
 	{
 		"key": "attendance_on_leave",
@@ -77,14 +90,14 @@ NOTIFICATION_EVENTS = [
 		"document_type": "Attendance",
 		"send_alert_on": "Submit",
 		"condition": 'doc.status == "Work From Home"',
-		"message": "**Work From Home:** {{ doc.employee_name }} on {{ doc.attendance_date }}",
+		"message": "**Work From Home** · {{ doc.employee_name }} · {{ doc.attendance_date }}" + DAY_DETAIL,
 	},
 	{
 		"key": "attendance_late",
 		"label": "Attendance Late Entry",
 		"document_type": "Attendance",
 		"send_alert_on": "Submit",
-		"condition": "doc.late_entry == 1",
+		"condition": f"doc.late_entry == 1 and {NOT_DAY_STATUS}",
 		"message": "**Late Entry:** {{ doc.employee_name }} on {{ doc.attendance_date }}{% if doc.custom_late_mins %} ({{ doc.custom_late_mins }} min){% endif %}",
 	},
 	{
@@ -92,7 +105,7 @@ NOTIFICATION_EVENTS = [
 		"label": "Attendance Early Exit",
 		"document_type": "Attendance",
 		"send_alert_on": "Submit",
-		"condition": "doc.early_exit == 1",
+		"condition": f"doc.early_exit == 1 and {NOT_DAY_STATUS}",
 		"message": "**Early Exit:** {{ doc.employee_name }} on {{ doc.attendance_date }}{% if doc.custom_early_mins %} ({{ doc.custom_early_mins }} min){% endif %}",
 	},
 	{
