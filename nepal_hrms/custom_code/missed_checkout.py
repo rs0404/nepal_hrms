@@ -15,7 +15,7 @@ from itertools import groupby
 
 import frappe
 from frappe import _
-from frappe.utils import cint, format_datetime, get_datetime
+from frappe.utils import cint, format_datetime, get_datetime, get_url
 
 from nepal_hrms.custom_code.attendance_policy import get_hr_settings
 
@@ -99,7 +99,7 @@ def correct_missed_checkouts(shift_type, logs):
 			by_name[punch.name]["log_type"] = "OUT"
 		changed.append(punch.name)
 		if _notify_enabled(settings):
-			_notify_employee(employee, first, punch, group[0].get("shift_end"), settings)
+			_notify_employee(employee, punch, group[0].get("shift_end"), settings)
 	return changed
 
 
@@ -126,7 +126,43 @@ def _bot_name(settings):
 	return (settings.get("new_raven_bot_name") or "Nepal HRMS").strip()
 
 
-def _notify_employee(employee, first, punch, shift_end, settings):
+def _request_fix_url(settings):
+	route = (settings.get("pwa_route") or "hr").strip("/")
+	return get_url(f"/{route}/attendance-requests/new")
+
+
+def _bs_day(when):
+	"""Fri, 11 Mangsir -- the punch's day in Nepali (BS) date."""
+	from nepal_hrms.api.payroll_exports import BS_MONTHS
+	from nepal_hrms.api.salary_tax_sheet import _bs
+
+	bs = _bs(when)
+	return "{0}, {1} {2}".format(
+		format_datetime(when, "EEE"), int(bs["day"]), BS_MONTHS[int(bs["month"]) - 1]
+	)
+
+
+def missed_checkout_message(punch, shift_end, settings):
+	"""Raven DM, built to be read at a glance: what changed, then what to do."""
+	return (
+		"<h4>{heading}</h4>"
+		"<p><strong>{time}</strong> &nbsp;<s>IN</s> → <strong>OUT</strong></p>"
+		"<p><em>{day} · {shift_ends} {end}</em></p>"
+		"<p>{next_time}</p>"
+		'<p><a href="{url}">{fix}</a></p>'
+	).format(
+		heading=_("Check-out fixed"),
+		time=format_datetime(punch.time, "HH:mm"),
+		day=_bs_day(punch.time),
+		shift_ends=_("shift ends"),
+		end=format_datetime(shift_end, "HH:mm"),
+		next_time=_("Next time, tap <strong>OUT</strong> when you leave."),
+		url=_request_fix_url(settings),
+		fix=_("Not right? Request a fix"),
+	)
+
+
+def _notify_employee(employee, punch, shift_end, settings):
 	"""DM the employee from the Nepal HRMS bot. Never blocks attendance."""
 	try:
 		from nepal_hrms.notifications.raven_guard import raven_available
@@ -139,22 +175,8 @@ def _notify_employee(employee, first, punch, shift_end, settings):
 			return
 		if not frappe.db.exists("Raven User", {"user": user}):
 			return
-		text = _(
-			"Your punch at <b>{0}</b> on {1} was recorded as <b>IN</b>, but you had already "
-			"checked in at {2}. It was close to your shift end ({3}), so it has been "
-			"counted as your <b>check-out</b> and your attendance marked from it. "
-			"Please choose OUT when you leave. If this is wrong, raise an Attendance Request."
-		).format(
-			format_datetime(punch.time, "HH:mm"),
-			format_datetime(punch.time, "d MMM yyyy"),
-			format_datetime(first.time, "HH:mm"),
-			format_datetime(shift_end, "HH:mm"),
-		)
 		frappe.get_doc("Raven Bot", bot_name).send_direct_message(
-			user_id=user,
-			text=text,
-			link_doctype="Employee Checkin",
-			link_document=punch.name,
+			user_id=user, text=missed_checkout_message(punch, shift_end, settings)
 		)
 	except Exception:
 		frappe.log_error(frappe.get_traceback(), "Missed check-out Raven message failed")

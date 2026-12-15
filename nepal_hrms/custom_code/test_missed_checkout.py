@@ -49,3 +49,16 @@ class TestMissedCheckout(TestCase):
 	def test_ooo_work_punches_are_left(self):
 		punches = [_p("a", 9, 33), _p("b", 17, 1, att_type="OOO Work")]
 		self.assertIsNone(missed_checkout(punches, SHIFT_END, 60))
+
+
+class TestMissedCheckoutMessage(TestCase):
+	def test_message_is_short_and_links_to_a_fix(self):
+		from nepal_hrms.custom_code.missed_checkout import missed_checkout_message
+
+		html = missed_checkout_message(_p("b", 17, 1), SHIFT_END, frappe._dict(pwa_route="hr"))
+		self.assertIn("<strong>17:01</strong>", html)
+		self.assertIn("<s>IN</s> → <strong>OUT</strong>", html)
+		self.assertIn("/hr/attendance-requests/new", html)
+		self.assertIn("Fri, 11 Mangsir", html)  # 27 Nov 2026 in BS
+		text = frappe.utils.strip_html(html)
+		self.assertLess(len(text.split()), 25)
