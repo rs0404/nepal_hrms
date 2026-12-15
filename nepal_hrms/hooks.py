@@ -103,6 +103,7 @@ override_doctype_class = {
 	"Shift Type": "nepal_hrms.overrides.shift_type.NepalShiftType",
 	"Attendance Request": "nepal_hrms.overrides.attendance_request.CustomAttendanceRequest",
 	"Leave Application": "nepal_hrms.overrides.leave_application.CustomLeaveApplication",
+	"Compensatory Leave Request": "nepal_hrms.overrides.compensatory_leave_request.CustomCompensatoryLeaveRequest",
 }
 
 # Payroll Journal Entries carry every employee's salary; only the Payroll
@@ -126,7 +127,11 @@ doc_events = {
 		],
 	},
 	"Attendance": {
-		"validate": "nepal_hrms.custom_code.attendance_hooks.validate_attendance",
+		"validate": [
+			"nepal_hrms.custom_code.attendance_hooks.validate_attendance",
+			# After the late/early policy: a worked holiday is Present and marked.
+			"nepal_hrms.custom_code.holiday_work.validate_attendance_holiday_work",
+		],
 		"on_submit": "nepal_hrms.notifications.pwa.notify_attendance",
 		"before_submit": [
 			"nepal_hrms.custom_code.attendance_hooks.before_submit_attendance",

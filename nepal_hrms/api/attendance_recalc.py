@@ -5,7 +5,7 @@
 
 import frappe
 from frappe import _
-from frappe.utils import add_months, cint, escape_html, get_datetime, getdate, today
+from frappe.utils import add_months, cint, escape_html, flt, get_datetime, getdate, today
 
 from nepal_hrms.custom_code.attendance_holiday import (
 	apply_holiday_sandwich_status,
@@ -521,6 +521,10 @@ def _dry_run_one(name):
 	prior_leave = getattr(doc, "leave_type", None)
 
 	reason = apply_holiday_sandwich_status(doc)
+	# Worked holiday: Present whatever the shift threshold said, and marked.
+	from nepal_hrms.custom_code.holiday_work import apply_holiday_work
+
+	apply_holiday_work(doc)
 
 	# An Absent day that is the half day of an approved leave was written by a
 	# path that ignored the leave: it becomes that leave's Half Day here.
@@ -615,6 +619,9 @@ def _persist_recalc_doc(doc):
 	):
 		if meta.has_field(field):
 			values[field] = cint(getattr(doc, field, 0))
+	if meta.has_field("custom_holiday_work"):
+		values["custom_holiday_work"] = cint(getattr(doc, "custom_holiday_work", 0))
+		values["custom_holiday_work_hours"] = flt(getattr(doc, "custom_holiday_work_hours", 0))
 	# A settled half-day leave also clears the stock "not yet checked" flag and
 	# records which half was leave; without the flag the next sweep would undo it.
 	half_day_values = doc.flags.get("nepal_half_day_values") or {}

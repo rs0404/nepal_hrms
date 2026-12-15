@@ -185,6 +185,9 @@ export function dayCodes(info) {
 	if (info.pool_penalty === "half" || info.penalty_mark === "½P") return ["½P"]
 
 	const codes = []
+	// Worked a holiday or weekly off: the fill says Present, this says it was a
+	// rest day. Amber like the holiday fill, so it reads as "holiday" at a glance.
+	if (info.holiday_work) codes.push("HW")
 	// Same test as the split: "Half Day" status carries no half_day flag of its own.
 	const parts = halfDayParts(info)
 	if (parts) codes.push("½")
@@ -203,5 +206,7 @@ export function dayCodes(info) {
 
 /** Penalty codes are a charge, not a leave kind — they get the solid chip. */
 export function dayCodeClass(code) {
-	return code === "½P" || code === "1P" ? "att-code att-code-penalty" : "att-code"
+	if (code === "½P" || code === "1P") return "att-code att-code-penalty"
+	if (code === "HW") return "att-code att-code-hw"
+	return "att-code"
 }

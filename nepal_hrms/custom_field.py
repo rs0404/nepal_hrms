@@ -150,6 +150,10 @@ def create_custom_fields():
 			{"fieldname": "custom_cnr_pool_penalty", "label": "Occurrence Pool Penalty", "fieldtype": "Select", "options": "\nhalf\nfull", "insert_after": "custom_cnr_month_early_pool_count", "allow_on_submit": 1, "read_only": 1, "description": "half = ½P (Half Day / other half absent). full = 1P (Absent). Both count as unapproved absence on payroll."},
 			{"fieldname": "custom_ooo_hours", "label": "OOO Hours", "fieldtype": "Float", "insert_after": "custom_has_ooo_logs", "default": 0, "allow_on_submit": 1, "read_only": 1, "description": "Approved Out of Office / OOO Work hours for the day"},
 			# Which half the leave covered. HRMS has no such field (checked through v16 and develop); half_day_status stays stock's "status of the other half".
+			# A worked holiday / weekly off. Status stays Present (Frappe HR's comp-off
+			# check needs it); this is what says the day was a rest day.
+			{"fieldname": "custom_holiday_work", "label": "Worked on Holiday", "fieldtype": "Check", "insert_after": "custom_ooo_hours", "default": 0, "allow_on_submit": 1, "read_only": 1, "in_standard_filter": 1, "description": "Checked when the employee punched in on a holiday or weekly off."},
+			{"fieldname": "custom_holiday_work_hours", "label": "Holiday Work Hours", "fieldtype": "Float", "insert_after": "custom_holiday_work", "default": 0, "allow_on_submit": 1, "read_only": 1, "depends_on": "custom_holiday_work", "description": "Hours worked on the holiday, out-of-office time included. Feeds the compensatory leave pool."},
 			{"fieldname": "custom_half_day_session", "label": "Leave Half", "fieldtype": "Select", "options": "\nFirst Half\nSecond Half", "insert_after": "half_day_status", "depends_on": "eval:doc.status == 'Half Day'", "allow_on_submit": 1, "read_only": 1, "description": "The half of the day covered by leave. Taken from the Leave Application, or worked out from the check-in time for leaves filed before this was recorded."},
 		],
 		"HR Settings": [
@@ -244,6 +248,14 @@ def create_custom_fields():
 			# Same Open / Approved / Rejected decision as Attendance Request, so the
 			# request can sit in the PWA's team queue. Submitting grants the leave.
 			*COMPENSATORY_LEAVE_STATUS_FIELDS,
+			# Holiday-hours pool (Nepal HRMS Settings). The work dates are then filled
+			# in from the holidays the claim draws on.
+			{"fieldname": "custom_pool_section", "label": "Holiday Hours Pool", "fieldtype": "Section Break", "insert_after": "reason"},
+			{"fieldname": "custom_pool_days", "label": "Days to Claim", "fieldtype": "Float", "insert_after": "custom_pool_section", "precision": "1", "description": "With the holiday-hours pool on: ½, 1, 1½ ... days, paid for from hours worked on holidays. The work dates fill themselves in."},
+			{"fieldname": "custom_pool_claim", "label": "Claimed from Holiday Hours Pool", "fieldtype": "Check", "insert_after": "custom_pool_days", "default": 0, "read_only": 1, "allow_on_submit": 1},
+			{"fieldname": "custom_pool_column", "fieldtype": "Column Break", "insert_after": "custom_pool_claim"},
+			{"fieldname": "custom_pool_hours", "label": "Pool Hours Used", "fieldtype": "Float", "insert_after": "custom_pool_column", "read_only": 1, "allow_on_submit": 1},
+			{"fieldname": "custom_pool_details", "label": "Holidays Drawn On", "fieldtype": "Small Text", "insert_after": "custom_pool_hours", "read_only": 1, "allow_on_submit": 1},
 		],
 		"Attendance Request": [
 			{"fieldname": "from_date_bs", "label": "From Date BS", "fieldtype": "Data", "insert_after": "from_date", "allow_on_submit": 1},
@@ -395,6 +407,7 @@ def create_custom_fields():
 	_place_salary_slip_absent_day_details_under_absent_days()
 	_ensure_salary_slip_absent_days_editable()
 	ensure_employee_title_in_links()
+	_compensatory_work_dates_optional()
 	return created_fields
 
 
@@ -547,3 +560,28 @@ def ensure_employee_title_in_links():
 		is_system_generated=1,
 	)
 	frappe.clear_cache(doctype="Employee")
+
+
+def _compensatory_work_dates_optional():
+	"""A pool claim fills its work dates on save, so the form must not demand them.
+
+	The date-based claim still needs them: CustomCompensatoryLeaveRequest checks
+	that on the server.
+	"""
+	for fieldname in ("work_from_date", "work_end_date"):
+		if frappe.db.exists(
+			"Property Setter",
+			{"doc_type": "Compensatory Leave Request", "field_name": fieldname, "property": "reqd"},
+		):
+			continue
+		frappe.make_property_setter(
+			{
+				"doctype": "Compensatory Leave Request",
+				"fieldname": fieldname,
+				"property": "reqd",
+				"value": "0",
+				"property_type": "Check",
+			},
+			is_system_generated=1,
+		)
+	frappe.clear_cache(doctype="Compensatory Leave Request")

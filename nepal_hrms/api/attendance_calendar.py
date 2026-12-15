@@ -8,6 +8,7 @@ from frappe.utils import (
 	add_days,
 	cint,
 	date_diff,
+	flt,
 	get_datetime,
 	get_first_day,
 	get_last_day,
@@ -649,7 +650,12 @@ def get_attendance_calendar_details(from_date: str, to_date: str, employee: str 
 			"custom_late_mins",
 			"custom_early_mins",
 		]
-		+ ([SESSION_FIELD] if att_session else []),
+		+ ([SESSION_FIELD] if att_session else [])
+		+ (
+			["custom_holiday_work", "custom_holiday_work_hours"]
+			if frappe.get_meta("Attendance").has_field("custom_holiday_work")
+			else []
+		),
 	)
 
 	att_by_date = {}
@@ -707,6 +713,9 @@ def get_attendance_calendar_details(from_date: str, to_date: str, employee: str 
 				"late_in_pool": late_pool,
 				"early_in_pool": early_pool,
 				"leave_type": row.leave_type or None,
+				# Worked a holiday / weekly off: the cell keeps Present and says HW.
+				"holiday_work": cint(row.get("custom_holiday_work")),
+				"holiday_work_hours": flt(row.get("custom_holiday_work_hours")),
 			}
 		)
 		att_by_date[d] = info
@@ -984,6 +993,22 @@ def _compensatory_leave_action(employee, day, attendance_status):
 		return None
 	if not frappe.db.exists("Leave Type", {"is_compensatory": 1}):
 		return None
+
+	from nepal_hrms.custom_code.holiday_work import pool_balance, pool_settings
+
+	if pool_settings().enabled:
+		# Pool: the day's hours are already in the total; offer a claim while
+		# there is at least half a day to claim.
+		balance = pool_balance(employee)
+		if balance.days < 0.5:
+			return None
+		return {
+			"doctype": "Compensatory Leave Request",
+			"label": _("Claim Compensatory Leave ({0} day(s) available)").format(balance.days),
+			"route_name": "CompensatoryLeaveRequestFormView",
+			"pool": 1,
+		}
+
 	if frappe.db.exists(
 		"Compensatory Leave Request",
 		{
@@ -1043,6 +1068,8 @@ def get_attendance_day_details(date: str, employee: str = None) -> dict:
 		"custom_late_mins",
 		"custom_early_mins",
 		SESSION_FIELD,
+		"custom_holiday_work",
+		"custom_holiday_work_hours",
 	):
 		if meta.has_field(f):
 			att_fields.append(f)
@@ -1416,6 +1443,8 @@ def get_attendance_day_details(date: str, employee: str = None) -> dict:
 			),
 			"pool_penalty": pool_penalty,
 			"penalty_mark": penalty_label,
+			"holiday_work": cint(attendance.get("custom_holiday_work")) if attendance else 0,
+			"holiday_work_hours": flt(attendance.get("custom_holiday_work_hours")) if attendance else 0,
 			"late_app_status": _cnr_status_from_links(links, "Late Entry Application"),
 			"early_app_status": _cnr_status_from_links(links, "Early Exit Application"),
 			"ooo_app_status": _cnr_status_from_links(links, "Out of Office Application"),

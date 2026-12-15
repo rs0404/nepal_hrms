@@ -148,6 +148,12 @@
 						{{ mark }}
 					</span>
 					<span
+						v-if="details.flags?.holiday_work"
+						class="flag-chip bg-amber-50 text-amber-800 ring-amber-200"
+					>
+						{{ __("Holiday work") }} · {{ formatHours(details.flags.holiday_work_hours) }}
+					</span>
+					<span
 						v-if="details.attendance?.shift"
 						class="flag-chip bg-gray-50 text-gray-600 ring-gray-200"
 					>
@@ -503,10 +509,16 @@ const hasFlags = computed(
 			earlyChip.value ||
 			oooChip.value ||
 			details.value.flags?.sandwich ||
+			details.value.flags?.holiday_work ||
 			leaveChip.value ||
 			dayLeaveMarks.value.length ||
 			details.value.attendance?.shift)
 )
+
+const formatHours = (hours) => {
+	const h = Number(hours) || 0
+	return `${Number.isInteger(h) ? h : h.toFixed(1)} h`
+}
 
 const formatTime = (time) => {
 	if (!time) return "—"

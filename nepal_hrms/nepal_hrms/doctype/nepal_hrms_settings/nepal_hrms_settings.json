@@ -15,6 +15,12 @@
   "missed_checkout_window_mins",
   "column_break_missed_checkout",
   "notify_missed_checkout_on_raven",
+  "holiday_work_section",
+  "enable_holiday_hours_pool",
+  "holiday_pool_min_hours",
+  "column_break_holiday_work",
+  "holiday_pool_hours_per_day",
+  "holiday_pool_expiry",
   "late_early_enable_section",
   "enable_late_early_penalty",
   "excuse_late_early_on_attendance_request",
@@ -231,6 +237,47 @@
    "default": "1",
    "depends_on": "auto_correct_missed_checkout",
    "description": "Sent from the Raven bot set on the Notifications tab."
+  },
+  {
+   "fieldname": "holiday_work_section",
+   "fieldtype": "Section Break",
+   "label": "Holiday Work & Compensatory Leave"
+  },
+  {
+   "fieldname": "enable_holiday_hours_pool",
+   "fieldtype": "Check",
+   "label": "Pool Holiday Hours for Compensatory Leave",
+   "default": "1",
+   "description": "Hours worked on holidays and weekly offs are added up. Staff claim compensatory leave from the total instead of for one particular holiday."
+  },
+  {
+   "fieldname": "holiday_pool_min_hours",
+   "fieldtype": "Float",
+   "label": "Minimum Hours per Holiday",
+   "default": "2",
+   "depends_on": "enable_holiday_hours_pool",
+   "description": "A holiday where the employee worked fewer hours than this is still marked as holiday work, but adds nothing to the pool."
+  },
+  {
+   "fieldname": "column_break_holiday_work",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "holiday_pool_hours_per_day",
+   "fieldtype": "Float",
+   "label": "Hours for One Day of Compensatory Leave",
+   "default": "8",
+   "depends_on": "enable_holiday_hours_pool",
+   "description": "Pooled hours needed for one day of leave. Half of this buys half a day."
+  },
+  {
+   "fieldname": "holiday_pool_expiry",
+   "fieldtype": "Select",
+   "label": "Pool Hours Expire",
+   "default": "Leave Year",
+   "depends_on": "enable_holiday_hours_pool",
+   "options": "Leave Year\nSame Month\n3 Months\n6 Months\n90 Days\nNever",
+   "description": "How long hours from a holiday can be claimed. Leave Year: until the leave period ends. Same Month: until the payroll month ends. Unused hours lapse."
   },
   {
    "fieldname": "late_early_enable_section",
@@ -1197,7 +1244,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-15 12:00:00.000000",
+ "modified": "2026-12-16 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Nepal HRMS",
  "name": "Nepal HRMS Settings",

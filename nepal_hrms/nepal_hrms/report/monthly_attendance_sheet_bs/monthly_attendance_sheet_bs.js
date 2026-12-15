@@ -1126,10 +1126,14 @@ frappe.query_reports["Monthly Attendance Sheet BS"] = {
 					other_half_label, other_half_kind, pool_penalty, half_day_session,
 					penalty_mark, penalty_kind, penalty_side
 				);
-				let badgeRow = (lateBadge || earlyBadge || oooBadge)
+				// Worked a holiday / weekly off: same amber "HW" as the HR app calendar.
+				let hwBadge = worked_on_holiday
+					? `<span title="${__("Worked on holiday")}" style="background:#eda100;color:#1c1917;font-weight:700;font-size:9px;padding:1px 5px;border-radius:999px;line-height:1;margin:0;">HW</span>`
+					: "";
+				let badgeRow = (lateBadge || earlyBadge || oooBadge || hwBadge)
 					? `<div class="cnr-badge-row">
 						<div class="cnr-badge-slot cnr-badge-left">${lateBadge || ""}</div>
-						<div class="cnr-badge-slot cnr-badge-mid">${oooBadge || ""}</div>
+						<div class="cnr-badge-slot cnr-badge-mid">${hwBadge}${oooBadge || ""}</div>
 						<div class="cnr-badge-slot cnr-badge-right">${earlyBadge || ""}</div>
 					</div>`
 					: "";
