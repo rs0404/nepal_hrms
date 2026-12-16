@@ -12,6 +12,7 @@ from nepal_hrms.custom_code.payroll.employment_window import (
 from nepal_hrms.overrides.salary_slip import (
 	CustomSalarySlip,
 	days_outside_employment,
+	divisor_includes_holidays,
 	payroll_window,
 	slip_daily_divisor,
 )
@@ -58,6 +59,23 @@ def settings(payroll_based_on="Leave", include_holidays=0):
 	)
 
 
+def divisor(includes_holidays):
+	"""Daily rate spread over the calendar (True) or over working days only (False)."""
+	return patch(
+		"nepal_hrms.overrides.salary_slip.divisor_includes_holidays",
+		return_value=includes_holidays,
+	)
+
+
+class WorkingDayDivisor:
+	"""Pin the older tests to a working-day divisor, where holidays carry no pay."""
+
+	def setUp(self):
+		patcher = divisor(False)
+		patcher.start()
+		self.addCleanup(patcher.stop)
+
+
 class TestDatesOutsideEmployment(TestCase):
 	def test_after_relieving(self):
 		self.assertEqual(
@@ -89,7 +107,7 @@ class TestDatesOutsideEmployment(TestCase):
 			self.assertEqual(dates_outside_employment(START, END, joining, relieving), [])
 
 
-class TestDaysOutsideEmployment(TestCase):
+class TestDaysOutsideEmployment(WorkingDayDivisor, TestCase):
 	def test_counts_working_days_after_relieving(self):
 		# 10-14 Oct is five days; the weekend leaves 12, 13 and 14 Oct.
 		with settings():
@@ -102,7 +120,7 @@ class TestDaysOutsideEmployment(TestCase):
 			self.assertEqual(days_outside_employment(slip), 7.0)
 
 	def test_counts_calendar_days_when_holidays_are_working_days(self):
-		with settings(include_holidays=1):
+		with settings(include_holidays=1), divisor(True):
 			self.assertEqual(days_outside_employment(FakeSlip()), 5.0)
 
 	def test_employed_for_the_whole_period(self):
@@ -110,7 +128,7 @@ class TestDaysOutsideEmployment(TestCase):
 			self.assertEqual(days_outside_employment(FakeSlip(relieving_date=None)), 0.0)
 
 
-class TestCountDaysOutsideEmploymentAsAbsent(TestCase):
+class TestCountDaysOutsideEmploymentAsAbsent(WorkingDayDivisor, TestCase):
 	count = staticmethod(CustomSalarySlip._count_days_outside_employment_as_absent)
 
 	def test_leave_mode_charges_as_absence_not_as_lost_payment_days(self):
@@ -163,6 +181,60 @@ class TestCountDaysOutsideEmploymentAsAbsent(TestCase):
 			change = self.count(slip)
 		self.assertEqual(change, 0.0)
 		self.assertEqual((flt(slip.absent_days), flt(slip.payment_days)), (1.0, 19.0))
+
+
+class TestCalendarDivisorChargesHolidays(TestCase):
+	"""A leaver on a 30-day divisor was paid for every weekend after relieving.
+
+	Bhim's case: relieved after 19 Nov, 17 working days and 8 weekend days left in
+	the period. The slip charged 17 and paid 13 of 30 days; the sheet said 5.
+	"""
+
+	def test_weekend_after_relieving_is_charged(self):
+		# 10-14 Oct: 10 and 11 Oct are a weekend, all five are unpaid.
+		with settings(), divisor(True):
+			self.assertEqual(days_outside_employment(FakeSlip()), 5.0)
+
+	def test_leave_mode_hands_back_only_what_hrms_cut(self):
+		slip = FakeSlip(absent_days=0.0, payment_days=19.0)
+		with settings("Leave"), divisor(True):
+			change = CustomSalarySlip._count_days_outside_employment_as_absent(slip)
+		self.assertEqual(change, 5.0)
+		self.assertEqual(flt(slip.absent_days), 5.0)
+		# HRMS took the three working days out of payment_days; only they go back.
+		self.assertEqual(flt(slip.payment_days), 22.0)
+
+	def test_attendance_mode_charges_the_weekend_too(self):
+		slip = FakeSlip(absent_days=2.0, payment_days=17.0)
+		with settings("Attendance"), divisor(True):
+			CustomSalarySlip._count_days_outside_employment_as_absent(slip)
+		self.assertEqual(flt(slip.absent_days), 7.0)
+		self.assertEqual(flt(slip.payment_days), 17.0)
+
+
+class TestDivisorIncludesHolidays(TestCase):
+	def _check(self, basis, override=None, include_holidays=0):
+		with (
+			settings(include_holidays=include_holidays),
+			patch("nepal_hrms.overrides.salary_slip.payroll_window", return_value=(START, END)),
+			patch("nepal_hrms.custom_code.payroll.period.get_period_override", return_value=override),
+			patch("nepal_hrms.custom_code.payroll.period.get_settings", return_value={"daily_rate_basis": basis}),
+		):
+			return divisor_includes_holidays(FakeSlip(company="C", creation=None))
+
+	def test_calendar_bases_include_holidays(self):
+		for basis in ("Fixed Days", "Days in Payroll Period", "Days in BS Month", None):
+			self.assertTrue(self._check(basis), basis)
+
+	def test_working_day_basis_leaves_them_out(self):
+		self.assertFalse(self._check("Working Days in Period"))
+
+	def test_period_override_is_a_calendar_count(self):
+		override = SimpleNamespace(total_days_override=30)
+		self.assertTrue(self._check("Working Days in Period", override=override))
+
+	def test_holidays_counted_as_working_days(self):
+		self.assertTrue(self._check("Working Days in Period", include_holidays=1))
 
 
 JOINED = date(2026, 9, 23)
@@ -262,7 +334,7 @@ class TestSlipDailyDivisor(TestCase):
 		resolve.assert_not_called()
 
 
-class TestCountingPeriod(TestCase):
+class TestCountingPeriod(WorkingDayDivisor, TestCase):
 	def test_joiner_stub_counts_over_the_period_and_keeps_its_dates(self):
 		slip = FakeSlip(start_date=JOINED, joining_date=JOINED, relieving_date=None)
 		with period(), patch(
