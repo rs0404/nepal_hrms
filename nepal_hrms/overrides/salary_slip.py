@@ -5,7 +5,7 @@ import frappe, traceback
 from frappe import _
 from hrms.payroll.doctype.salary_slip.salary_slip import SalarySlip, get_salary_component_data
 from hrms.payroll.doctype.salary_slip.salary_slip import make_loan_repayment_entry
-from frappe.utils import cint, flt, getdate, add_days
+from frappe.utils import cint, flt, formatdate, getdate, add_days
 from typing import Optional
 from frappe.model.document import Document
 
@@ -479,6 +479,42 @@ def _skips_tax_projection(component):
     return _taken_from_earnings(component) or bool(
         _component_flag(component, SKIP_TAX_PROJECTION_FIELD)
     )
+
+
+def validate_payroll_entry_period(doc):
+    """A draft slip linked to a Payroll Entry must sit inside that entry's period.
+
+    A slip opened from the entry's Connections tab arrived with dates guessed
+    from the employee's last slip or today, so a Mangsir entry could hold a
+    Poush slip: attendance, divisor and tax then all ran for the wrong month,
+    and nothing in HRMS checks it.
+    """
+    if not doc.payroll_entry or cint(doc.docstatus) != 0:
+        return
+    period = frappe.db.get_value(
+        "Payroll Entry", doc.payroll_entry, ["start_date", "end_date"], as_dict=True
+    )
+    if not period or not (period.start_date and period.end_date):
+        return
+    if not (doc.start_date and doc.end_date):
+        doc.start_date, doc.end_date = period.start_date, period.end_date
+        return
+    if getdate(doc.start_date) < getdate(period.start_date) or getdate(doc.end_date) > getdate(
+        period.end_date
+    ):
+        frappe.throw(
+            _(
+                "This Salary Slip runs {0} to {1}, but Payroll Entry {2} is for {3} to {4}. "
+                "Set the slip's dates to the Payroll Entry's period, or remove the Payroll Entry link."
+            ).format(
+                frappe.bold(formatdate(doc.start_date)),
+                frappe.bold(formatdate(doc.end_date)),
+                frappe.bold(doc.payroll_entry),
+                formatdate(period.start_date),
+                formatdate(period.end_date),
+            ),
+            title=_("Dates Outside the Payroll Entry"),
+        )
 
 
 ONE_OFF_EARNING_ROOTS = ("Overtime", "Earning Adjustment")
@@ -1342,6 +1378,7 @@ def _manual_absent_override_enabled(doc):
 
 class CustomSalarySlip(SalarySlip):
     def validate(self):
+        validate_payroll_entry_period(self)
         self._seed_absence_from_attendance()
         if _manual_absent_override_enabled(self):
             self.flags.use_manual_absent_days = 1
