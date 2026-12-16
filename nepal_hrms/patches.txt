@@ -16,3 +16,4 @@ nepal_hrms.patches.v1.drop_per_slip_bs_tail_flag
 nepal_hrms.patches.v1.leave_late_formula_single_total
 nepal_hrms.patches.v1.leave_late_deduction_flags
 nepal_hrms.patches.v1.drop_include_in_taxable_salary
+nepal_hrms.patches.v1.skip_tax_projection_for_one_off_earnings

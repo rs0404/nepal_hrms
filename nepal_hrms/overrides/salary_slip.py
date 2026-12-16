@@ -481,6 +481,42 @@ def _skips_tax_projection(component):
     )
 
 
+ONE_OFF_EARNING_ROOTS = ("Overtime", "Earning Adjustment")
+
+
+def _earning_skips_tax_projection(component):
+    """Count this earning only in the months it is paid, never in the forecast.
+
+    Stock HRMS forecasts the year by repeating every structure earning for each
+    remaining month; only Additional Salary is treated as one-off. A month of
+    overtime then entered the annual taxable income once per remaining month.
+    Until the checkbox exists on a site, the overtime and adjustment rows
+    nepal_hrms creates are treated as ticked.
+    """
+    flag = _component_flag(component, SKIP_TAX_PROJECTION_FIELD)
+    if flag is None:
+        return _matches_component(component, ONE_OFF_EARNING_ROOTS)
+    return bool(flag)
+
+
+def one_off_taxable_earnings(earnings):
+    """This month's full-period taxable amount of the earnings not to forecast.
+
+    Mirrors stock get_taxable_earnings(based_on_payment_days=0), which is what
+    the forecast multiplies; Additional Salary amounts are already one-off there.
+    """
+    total = 0.0
+    for row in earnings or []:
+        if not cint(row.get("is_tax_applicable")):
+            continue
+        if not _earning_skips_tax_projection(row.get("salary_component")):
+            continue
+        additional = flt(row.get("additional_amount"))
+        amount = flt(row.get("amount")) if additional else flt(row.get("default_amount"))
+        total += amount - additional
+    return total
+
+
 def _show_only(row):
     """Keep a deduction row on the slip without it counting anywhere."""
     row.do_not_include_in_total = 1
@@ -2030,6 +2066,22 @@ class CustomSalarySlip(SalarySlip):
         row.formula = None
         row.amount = get_assignment_amount(assignment.get("name"), struct_row.salary_component)
         return row
+
+    def compute_current_and_future_taxable_earnings(self):
+        super().compute_current_and_future_taxable_earnings()
+        # Stock forecasts the rest of the year as this month's taxable earnings
+        # repeated; take the one-off earnings back out of that forecast. This
+        # month still counts them through current_structured_taxable_earnings.
+        future_periods = round(flt(self.remaining_sub_periods)) - 1
+        if future_periods <= 0:
+            return
+        one_off = one_off_taxable_earnings(self.earnings) * future_periods
+        if not one_off:
+            return
+        self.future_structured_taxable_earnings = flt(self.future_structured_taxable_earnings) - one_off
+        self.future_structured_taxable_earnings_before_exemption = (
+            flt(self.future_structured_taxable_earnings_before_exemption) - one_off
+        )
 
     def compute_taxable_earnings_for_year(self):
         super().compute_taxable_earnings_for_year()
