@@ -3,6 +3,16 @@ frappe.ui.form.on("Payroll Entry", {
     // JV and there is no way back short of cancelling the whole payroll run, so
     // offer the entry again whenever nothing live is posted against this run.
     refresh: function (frm) {
+        // A draft's period comes from Nepal HRMS Settings, not nepal_compliance's
+        // whole-month fill; see onload_post_render.
+        if (frm.doc.docstatus === 0) frm._nc_month_applying = true;
+        if (frm.fields_dict.nepali_payroll_month) {
+            frm.set_df_property(
+                "nepali_payroll_month",
+                "description",
+                __("Sets Start Date and End Date to that month's payroll period, as set in Nepal HRMS Settings.")
+            );
+        }
         if (frm.doc.docstatus !== 1) return;
 
         add_payroll_download_buttons(frm);
@@ -22,38 +32,81 @@ frappe.ui.form.on("Payroll Entry", {
     },
 
     onload_post_render: function(frm) {
-        if (frm.is_new() && !frm.doc.start_date && !frm.doc.end_date) {
-            frappe.call({
-                method: "nepal_hrms.utils.get_suggested_payroll_dates",
-                args: {},
-                callback: function(r) {
-                    if (r.message && r.message.start_date && r.message.end_date) {
-                        frm.set_value("start_date", r.message.start_date);
-                        frm.set_value("end_date", r.message.end_date);
-                        frappe.show_alert({
-                            message: __('Auto-populated dates for the current payroll period'),
-                            indicator: 'green'
-                        });
-                    }
-                }
-            });
+        if (frm.is_new() && frm.doc.docstatus === 0) {
+            // nepal_compliance fills Payroll Month (BS) and the dates with the
+            // whole Nepali month whenever its flag is down; the period comes
+            // from Nepal HRMS Settings instead, so keep it standing down.
+            frm._nc_month_applying = true;
+            // HRMS has already filled dates from the posting date by now; a new
+            // entry takes the next period instead. An amendment keeps its dates.
+            if (frm.doc.amended_from) {
+                sync_month_from_dates(frm);
+            } else {
+                suggest_next_period(frm);
+            }
         }
     },
 
+    company: function(frm) {
+        // Each company has its own last Payroll Entry.
+        if (frm.is_new() && frm.doc.docstatus === 0 && !frm.doc.amended_from) {
+            suggest_next_period(frm);
+        }
+    },
+
+    payroll_frequency: function(frm) {
+        if (frm.doc.docstatus !== 0) return;
+        if (is_monthly(frm)) {
+            frm._nc_month_applying = true;
+            // HRMS refills the dates from the posting date on this change.
+            if (frm.is_new() && !frm.doc.amended_from) suggest_next_period(frm);
+            else sync_month_from_dates(frm);
+        }
+    },
+
+    nepali_payroll_month: function(frm) {
+        if (frm._nh_applying || frm._nh_syncing || frm.doc.docstatus !== 0 || !frm.doc.nepali_payroll_month) return;
+        frm._nc_month_applying = true;
+        frappe.call({
+            method: "nepal_hrms.custom_code.payroll.entry_period.get_payroll_period_for_month",
+            args: {
+                month_label: frm.doc.nepali_payroll_month,
+                reference_date: frm.doc.start_date || frappe.datetime.get_today(),
+            },
+            callback: function(r) {
+                if (r.message && r.message.start_date) apply_period(frm, r.message);
+            }
+        });
+    },
+
     start_date: function(frm) {
+        if (frm._nh_applying) return;
         if (frm.doc.start_date) {
             frappe.call({
                 method: "nepal_hrms.utils.get_suggested_payroll_dates",
                 args: { start_date: frm.doc.start_date },
                 callback: function (r) {
+                    // A period applied meanwhile (new entry, month picked) wins.
+                    if (frm._nh_applying) return;
                     if (r.message && r.message.is_first_day && r.message.end_date) {
-                        frm.set_value("end_date", r.message.end_date);
+                        const end = r.message.end_date;
+                        // HRMS answers the start date with its own calendar-month
+                        // end date; set ours once that call is back.
+                        frappe.after_ajax(() => {
+                            if (frm._nh_applying) return;
+                            frm.set_value("end_date", end).then(() => {
+                                sync_month_from_dates(frm);
+                                validate_payroll_entry_days(frm);
+                            });
+                        });
                         frappe.show_alert({
                             message: __('End date auto-filled for the payroll period'),
                             indicator: 'green'
                         });
+                    } else {
+                        sync_month_from_dates(frm);
+                        validate_payroll_entry_days(frm);
                     }
-                    validate_payroll_entry_days(frm);
                 }
             });
         } else {
@@ -62,9 +115,95 @@ frappe.ui.form.on("Payroll Entry", {
     },
 
     end_date: function(frm) {
+        // Mid-apply the dates are half old, half new; check them once settled.
+        if (frm._nh_applying) return;
+        sync_month_from_dates(frm);
         validate_payroll_entry_days(frm);
     }
 });
+
+// Upstream nepal_compliance has no Payroll Month (BS) field; the dates are
+// still filled, and the month only where the field exists.
+function is_monthly(frm) {
+    return (frm.doc.payroll_frequency || "Monthly") === "Monthly";
+}
+
+// The period after this company's last Payroll Entry (or today's), with its month.
+function suggest_next_period(frm) {
+    if (!is_monthly(frm)) return;
+    frappe.call({
+        method: "nepal_hrms.custom_code.payroll.entry_period.get_next_payroll_entry_period",
+        args: { company: frm.doc.company || null },
+        callback: function(r) {
+            const period = r.message;
+            if (!period || !period.start_date) return;
+            apply_period(frm, period).then(() => {
+                frappe.show_alert({
+                    message: period.after_entry
+                        ? __("Dates set to the period after {0}", [period.after_entry])
+                        : __("Dates set to the current payroll period"),
+                    indicator: "green",
+                });
+            });
+        }
+    });
+}
+
+// Month and dates together, with both apps' date handlers held off meanwhile.
+function apply_period(frm, period) {
+    frm._nh_applying = true;
+    frm._nc_month_applying = true;
+    frm._nh_period = period;
+    const values = {
+        start_date: period.start_date,
+        end_date: period.end_date,
+    };
+    if (frm.fields_dict.nepali_payroll_month) values.nepali_payroll_month = period.month_label || "";
+    if (frm.fields_dict.nepali_start_date && window.NepaliFunctions) {
+        values.nepali_start_date = NepaliFunctions.AD2BS(period.start_date);
+        values.nepali_end_date = NepaliFunctions.AD2BS(period.end_date);
+    }
+    return frm.set_value(values)
+        // HRMS replies to the new start date with a calendar-month end date and
+        // nepal_compliance may still be applying a month it picked on load:
+        // put the period back once every pending call is done.
+        .then(() => frappe.after_ajax())
+        .then(() => new Promise((resolve) => setTimeout(resolve, 300)))
+        .then(() => frappe.after_ajax())
+        .then(() => {
+            frm._nc_month_applying = true;
+            const drifted = frm.doc.start_date !== values.start_date
+                || frm.doc.end_date !== values.end_date
+                || (values.nepali_payroll_month !== undefined
+                    && frm.doc.nepali_payroll_month !== values.nepali_payroll_month);
+            return drifted ? frm.set_value(values) : null;
+        })
+        .finally(() => {
+            frm._nh_applying = false;
+            frm._nc_month_applying = true;
+            validate_payroll_entry_days(frm);
+        });
+}
+
+// Dates typed by hand: show their month when they are exactly one period.
+function sync_month_from_dates(frm) {
+    if (!frm.fields_dict.nepali_payroll_month) return;
+    if (!is_monthly(frm) || frm.doc.docstatus !== 0 || !frm.doc.start_date || !frm.doc.end_date) return;
+    frm._nc_month_applying = true;
+    frappe.call({
+        method: "nepal_hrms.custom_code.payroll.entry_period.get_payroll_month_for_dates",
+        args: { start_date: frm.doc.start_date, end_date: frm.doc.end_date },
+        callback: function(r) {
+            const label = r.message || "";
+            if (frm.doc.nepali_payroll_month === label) return;
+            // Only the label changes: the dates stay as typed.
+            frm._nh_syncing = true;
+            frm.set_value("nepali_payroll_month", label).finally(() => {
+                frm._nh_syncing = false;
+            });
+        }
+    });
+}
 
 function create_accrual_journal_entry(frm, status) {
     let message = __("This will post the accrual Journal Entry for {0} salary slip(s).", [
