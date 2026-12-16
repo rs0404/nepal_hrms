@@ -27,7 +27,45 @@ def day_is_full_leave_or_absent_for_sandwich(employee, date_obj, current_leave=N
 					return False
 			return True
 
-	return _day_is_full_leave_or_absent(employee, day)
+	return _day_is_full_leave_or_absent(employee, day) or _pending_full_leave(
+		employee, day, current_leave
+	)
+
+
+def holiday_already_taken(employee, date_obj, current_leave=None):
+	"""The holiday itself already counts as leave or absence (approved leave, or
+	On Leave / Absent attendance), so it is charged once already and nothing is
+	left uncovered. A leave still waiting for approval counts too: Fri on one
+	application and Sat-Mon on another is a whole Fri-Mon request."""
+	day = getdate(date_obj)
+	return _day_is_full_leave_or_absent(employee, day) or _pending_full_leave(
+		employee, day, current_leave
+	)
+
+
+def _pending_full_leave(employee, day, current_leave=None):
+	"""A full-day Leave Application for the day still waiting for approval.
+
+	Without it, Fri on one application and Mon on another both passed while the
+	first was unapproved, and once both were approved the weekend between them
+	was never charged.
+	"""
+	filters = {
+		"employee": employee,
+		"docstatus": 0,
+		"status": "Open",
+		"from_date": ["<=", day],
+		"to_date": [">=", day],
+	}
+	name = (current_leave or {}).get("name")
+	if name:
+		filters["name"] = ["!=", name]
+	for leave in frappe.get_all(
+		"Leave Application", filters=filters, fields=["half_day", "half_day_date"]
+	):
+		if not cint(leave.get("half_day")) or getdate(leave.get("half_day_date") or day) != day:
+			return True
+	return False
 
 
 def _current_leave_payload(doc):
@@ -98,6 +136,7 @@ def evaluate_leave_sandwich(employee, from_date, to_date, current_leave=None):
 				anchored_here
 				and day_is_full_leave_or_absent_for_sandwich(employee, prev_wd, leave_ctx)
 				and day_is_full_leave_or_absent_for_sandwich(employee, next_wd, leave_ctx)
+				and not holiday_already_taken(employee, day, leave_ctx)
 			):
 				uncovered.append(day)
 		day = add_days(day, 1)

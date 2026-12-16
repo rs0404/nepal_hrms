@@ -240,18 +240,36 @@ def _get_paid_leave_days(employee, start_date, end_date):
 
 
 def count_sandwich_holiday_absents(
-    employee, attendance_rows, holidays, already_counting_holiday_attendance=False
+    employee,
+    attendance_rows,
+    holidays,
+    already_counting_holiday_attendance=False,
+    joining_date=None,
+    relieving_date=None,
 ):
-    """Holiday Absents created by the sandwich rule.
+    """Sandwiched holidays the slip has not charged yet.
 
-    Stock HRMS skips Absent on holidays unless Payroll Settings
-    "Consider Marked Attendance on Holidays" is on. Sandwich weekends are
-    holidays, so those days never reached leave_without_pay / absent_days.
+    Stock HRMS skips Absent on holidays unless Payroll Settings "Consider Marked
+    Attendance on Holidays" is on, and nobody punches on a weekend they skipped,
+    so usually there is no Attendance row for it at all. Counting only holiday
+    rows marked Absent left an unmarked Saturday-Sunday between two absences
+    paid, while the Monthly Attendance Sheet BS showed both as absent. Every
+    holiday the sandwich rule catches is counted off the calendar instead,
+    unless the day is already paid for another way:
+
+    - worked (Present / Half Day / WFH) or covered by leave: the leave charges
+      it, to salary for LWP and to the balance otherwise;
+    - already Absent while stock counts holiday attendance itself;
+    - before joining or after relieving: days_outside_employment() owns those.
+
+    Off with Nepal HRMS Settings' sandwich rule, and for an employee with a
+    sandwich escape (is_sandwiched checks both).
     """
-    if already_counting_holiday_attendance or not employee:
+    if not employee:
         return 0.0
 
     from nepal_hrms.custom_code.attendance_holiday import (
+        covering_leave_application,
         is_sandwiched,
         sandwich_rule_enabled,
     )
@@ -259,12 +277,40 @@ def count_sandwich_holiday_absents(
     if not sandwich_rule_enabled():
         return 0.0
 
-    holiday_set = {getdate(h) for h in (holidays or [])}
-    extra = 0.0
+    joining = getdate(joining_date) if joining_date else None
+    relieving = getdate(relieving_date) if relieving_date else None
+    holiday_days = sorted({getdate(h) for h in (holidays or [])})
+
+    status_by_day = {}
     for row in attendance_rows or []:
         day = getdate(row.get("attendance_date") if isinstance(row, dict) else row.attendance_date)
         status = row.get("status") if isinstance(row, dict) else row.status
-        if day not in holiday_set or (status or "").strip() != "Absent":
+        status_by_day[day] = (status or "").strip()
+    # Stock's attendance list holds only Absent / Half Day / On Leave, so a worked
+    # holiday would read as unmarked: look up the holidays' own rows.
+    if holiday_days:
+        for row in frappe.get_all(
+            "Attendance",
+            filters={
+                "employee": employee,
+                "docstatus": 1,
+                "attendance_date": ["in", holiday_days],
+                "status": ["in", ["Present", "Work From Home", "Half Day"]],
+            },
+            fields=["attendance_date", "status"],
+        ):
+            status_by_day[getdate(row.attendance_date)] = row.status
+
+    extra = 0.0
+    for day in holiday_days:
+        if (joining and day < joining) or (relieving and day > relieving):
+            continue
+        status = status_by_day.get(day, "")
+        if status in ("Present", "Work From Home", "Half Day", "On Leave"):
+            continue
+        if status == "Absent" and already_counting_holiday_attendance:
+            continue
+        if covering_leave_application(employee, day):
             continue
         if is_sandwiched(employee, day):
             extra += 1
@@ -1100,10 +1146,36 @@ def days_outside_employment(doc):
     """Working days in the period before joining or after relieving.
 
     Counted off the calendar, not Attendance: nothing is marked for an employee
-    before they join or once a relieving date is set. Holidays drop out unless
-    Payroll Settings counts them as working days, as HRMS does for payment_days.
-    See custom_code/payroll/employment_window.py for the policy.
+    before they join or once a relieving date is set. Holidays drop out only when
+    the daily rate is spread over working days alone; on a calendar divisor (fixed
+    30, days in the period or BS month, a period override) a weekend after leaving
+    is a day of pay like any other, and leaving it out paid a leaver for every
+    Saturday and Sunday after the relieving date. See
+    custom_code/payroll/employment_window.py for the policy.
     """
+    return _count_outside_dates(doc, keep_holidays=divisor_includes_holidays(doc))
+
+
+def days_cut_by_hrms(doc):
+    """The days HRMS itself took out of payment_days for joining / relieving.
+
+    HRMS counts holidays among them only when Payroll Settings counts holidays as
+    working days. Leave mode hands exactly these back to payment_days; the
+    absence charged for them is days_outside_employment(), which can be larger.
+    """
+    return _count_outside_dates(
+        doc,
+        keep_holidays=bool(
+            cint(
+                frappe.get_cached_value(
+                    "Payroll Settings", None, "include_holidays_in_total_working_days"
+                )
+            )
+        ),
+    )
+
+
+def _count_outside_dates(doc, keep_holidays):
     from nepal_hrms.custom_code.payroll.employment_window import dates_outside_employment
 
     dates = dates_outside_employment(
@@ -1111,16 +1183,44 @@ def days_outside_employment(doc):
     )
     if not dates:
         return 0.0
-    if not cint(
-        frappe.get_cached_value(
-            "Payroll Settings", None, "include_holidays_in_total_working_days"
-        )
-    ):
+    if not keep_holidays:
         holidays = {
             getdate(d) for d in doc.get_holidays_for_employee(min(dates), max(dates))
         }
         dates = [d for d in dates if d not in holidays]
     return flt(len(dates))
+
+
+def divisor_includes_holidays(doc):
+    """Whether the slip's daily rate is spread over holidays as well as working days.
+
+    True for every calendar basis and for Payroll Settings counting holidays as
+    working days; False only for "Working Days in Period" without that setting,
+    where a holiday carries no pay of its own.
+    """
+    if cint(
+        frappe.get_cached_value(
+            "Payroll Settings", None, "include_holidays_in_total_working_days"
+        )
+    ):
+        return True
+
+    from nepal_hrms.custom_code.payroll.period import (
+        BASIS_FIXED,
+        BASIS_WORKING,
+        get_period_override,
+        get_settings,
+    )
+
+    period_start, _period_end = payroll_window(doc)
+    override = get_period_override(
+        period_start,
+        company=doc.get("company"),
+        created_on=doc.get("creation") or frappe.utils.today(),
+    )
+    if override and cint(override.total_days_override) > 0:
+        return True
+    return (get_settings().get("daily_rate_basis") or BASIS_FIXED) != BASIS_WORKING
 
 
 def payroll_window(doc):
@@ -1327,9 +1427,11 @@ class CustomSalarySlip(SalarySlip):
             self.absent_days = flt(self.absent_days) + days
         else:
             # Leave mode charges absence through the attendance deduction and
-            # keeps it in payment_days, so the cut-off days go back in and the
-            # carried-over absent_days moves by what changed since last save.
-            self.payment_days = flt(self.payment_days) + days
+            # keeps it in payment_days, so the days HRMS cut go back in -- those
+            # only, never the holidays added to the charge, or payment_days would
+            # pass total_working_days -- and the carried-over absent_days moves by
+            # what changed since last save.
+            self.payment_days = flt(self.payment_days) + days_cut_by_hrms(self)
             self.absent_days = flt(self.absent_days) + days - previous
         return days - previous
 
@@ -1416,6 +1518,8 @@ class CustomSalarySlip(SalarySlip):
             already_counting_holiday_attendance=bool(
                 cint(consider_marked_attendance_on_holidays)
             ),
+            joining_date=self.joining_date,
+            relieving_date=self.relieving_date,
         )
         return lwp, flt(absent) + extra
 
