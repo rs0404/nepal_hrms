@@ -38,9 +38,26 @@ frappe.ui.form.on("Salary Slip", {
 		);
 	},
 
+	onload_post_render(frm) {
+		// Opened from a Payroll Entry's Connections tab: only the link is filled.
+		if (frm.is_new() && frm.doc.payroll_entry && !frm.doc.start_date) {
+			apply_payroll_entry_dates(frm);
+		}
+	},
+
+	payroll_entry(frm) {
+		if (frm.doc.payroll_entry) apply_payroll_entry_dates(frm);
+	},
+
 	employee: function (frm) {
         clear_manual_absent_override(frm);
         if (!frm.doc.employee) return;
+        // A slip that belongs to a Payroll Entry takes that entry's period, never
+        // one guessed from the employee's last slip or today's date.
+        if (frm.doc.payroll_entry) {
+            apply_payroll_entry_dates(frm);
+            return;
+        }
 
         frappe.call({
             method: "nepal_hrms.utils.get_suggested_payroll_dates",
@@ -65,7 +82,7 @@ frappe.ui.form.on("Salary Slip", {
                 method: "nepal_hrms.utils.get_suggested_payroll_dates",
                 args: { start_date: frm.doc.start_date },
                 callback: function (r) {
-                    if (r.message && r.message.is_first_day && r.message.end_date) {
+                    if (r.message && r.message.is_first_day && r.message.end_date && !frm.doc.payroll_entry) {
                         frm.set_value("end_date", r.message.end_date);
                         frappe.show_alert({
                             message: __('End date auto-filled for the payroll period'),
@@ -94,6 +111,23 @@ frappe.ui.form.on("Salary Slip", {
 		recalculate_salary_from_working_days(frm, { use_manual_absent: true });
 	},
 });
+
+function apply_payroll_entry_dates(frm) {
+	frappe.db
+		.get_value("Payroll Entry", frm.doc.payroll_entry, ["start_date", "end_date"])
+		.then(({ message }) => {
+			if (!message || !message.start_date || !message.end_date) return;
+			if (frm.doc.start_date === message.start_date && frm.doc.end_date === message.end_date) {
+				return;
+			}
+			frm.set_value("start_date", message.start_date);
+			frm.set_value("end_date", message.end_date);
+			frappe.show_alert({
+				message: __("Dates set from Payroll Entry {0}", [frm.doc.payroll_entry]),
+				indicator: "green",
+			});
+		});
+}
 
 function clear_manual_absent_override(frm) {
 	if (frm.fields_dict.custom_absent_days_manual) {
