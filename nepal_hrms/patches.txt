@@ -20,3 +20,4 @@ nepal_hrms.patches.v16.remove_upload_attendance_fields
 nepal_hrms.patches.v16.compensatory_leave_request_status
 nepal_hrms.patches.v16.enable_missed_checkout_correction
 nepal_hrms.patches.v16.enable_holiday_hours_pool
+nepal_hrms.patches.v16.skip_tax_projection_for_one_off_earnings
