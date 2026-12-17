@@ -19,6 +19,15 @@ DAY_DETAIL = (
 )
 NOT_DAY_STATUS = f"doc.status not in {DAY_STATUSES!r}"
 
+# Leave messages reach a channel, the reports-to and the approver. Only sick,
+# home and unpaid leave name their type there; every other type (maternity,
+# mourning, the female provisional leave...) is private, so the message just
+# says the person is on leave.
+LEAVE_TYPE = (
+	"{% set lt = (doc.leave_type or '')|lower %}"
+	"{% if 'sick' in lt or 'home' in lt or lt == 'leave without pay' %} ({{ doc.leave_type }}){% endif %}"
+)
+
 NOTIFICATION_EVENTS = [
 	{
 		"key": "checkin_in",
@@ -218,7 +227,7 @@ NOTIFICATION_EVENTS = [
 		"document_type": "Leave Application",
 		"send_alert_on": "New Document",
 		"condition": "",
-		"message": "**Leave Application:** {{ doc.employee_name }} ({{ doc.leave_type }}) from {{ doc.from_date }} to {{ doc.to_date }}",
+		"message": "**Leave Application:** {{ doc.employee_name }}" + LEAVE_TYPE + " from {{ doc.from_date }} to {{ doc.to_date }}",
 	},
 	{
 		"key": "leave_app_submit",
@@ -226,7 +235,7 @@ NOTIFICATION_EVENTS = [
 		"document_type": "Leave Application",
 		"send_alert_on": "Submit",
 		"condition": "",
-		"message": "**Leave Application Submitted:** {{ doc.employee_name }} ({{ doc.leave_type }}) from {{ doc.from_date }} to {{ doc.to_date }}",
+		"message": "**Leave Application Submitted:** {{ doc.employee_name }}" + LEAVE_TYPE + " from {{ doc.from_date }} to {{ doc.to_date }}",
 	},
 	{
 		"key": "leave_app_cancel",
@@ -234,7 +243,7 @@ NOTIFICATION_EVENTS = [
 		"document_type": "Leave Application",
 		"send_alert_on": "Cancel",
 		"condition": "",
-		"message": "**Leave Application Cancelled:** {{ doc.employee_name }} ({{ doc.leave_type }}) from {{ doc.from_date }} to {{ doc.to_date }}",
+		"message": "**Leave Application Cancelled:** {{ doc.employee_name }}" + LEAVE_TYPE + " from {{ doc.from_date }} to {{ doc.to_date }}",
 	},
 	{
 		# No automatic hook fires this one. It exists so the PWA's "remind the
