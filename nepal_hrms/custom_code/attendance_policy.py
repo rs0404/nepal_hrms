@@ -764,6 +764,16 @@ def apply_late_early_to_attendance(doc, apply_unexcused_status=True):
 	_refresh_month_pool_counts(doc, late_in_pool, early_in_pool)
 
 	if not apply_unexcused_status:
+		# The caller keeps the status, but the ½P / 1P mark is what the sheet and
+		# slip charge as a Penalty Day. Left as it was, a mark set before a
+		# correction (or an approved slip) outlived the late/early that earned it.
+		# Clear it when the day no longer earns one; never add one from here.
+		if (getattr(doc, "custom_cnr_pool_penalty", None) or "").strip():
+			charged = bool(unexcused_late or unexcused_early)
+			if penalty_on and not charged and not _protected_status(doc):
+				charged = bool(_current_doc_pool_penalty(doc, settings))
+			if not penalty_on or not charged or _protected_status(doc):
+				doc.custom_cnr_pool_penalty = ""
 		return
 
 	pool_kind = ""
