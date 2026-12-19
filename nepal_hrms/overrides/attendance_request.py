@@ -17,6 +17,8 @@ import frappe
 from frappe import _
 from frappe.utils import cint, format_date, get_link_to_form, getdate
 
+from erpnext.setup.doctype.employee.employee import is_holiday
+
 from hrms.hr.doctype.attendance.attendance import has_overlapping_timings
 from hrms.hr.doctype.attendance_request.attendance_request import AttendanceRequest
 
@@ -98,6 +100,56 @@ class CustomAttendanceRequest(AttendanceRequest):
 		# Submitting an Open request implies approval
 		if self.status in (None, "", "Open"):
 			self.status = "Approved"
+
+	def should_mark_attendance(self, attendance_date: str) -> bool:
+		"""Stock skips holidays so a request never creates attendance on one.
+
+		But punching in on a holiday makes auto attendance write a row anyway
+		(older rows say Absent: the shift threshold ran on holidays too). Skipping
+		that day left the Absent standing under an approved request, so update an
+		Absent / Half Day row on a holiday; still create nothing where there is none.
+		"""
+		if self._holiday_with_attendance(attendance_date):
+			return True
+		return super().should_mark_attendance(attendance_date)
+
+	def _holiday_with_attendance(self, attendance_date) -> bool:
+		"""A skipped holiday whose submitted Attendance says Absent or Half Day.
+
+		Rest-day rows (Holiday, Weekly Off) and days already worked stay as they are.
+		"""
+		return bool(
+			not self.include_holidays
+			and is_holiday(self.employee, attendance_date)
+			and not self.has_leave_record(attendance_date)
+			and frappe.db.exists(
+				"Attendance",
+				{
+					"employee": self.employee,
+					"attendance_date": getdate(attendance_date),
+					"docstatus": 1,
+					"status": ("in", ("Absent", "Half Day")),
+				},
+			)
+		)
+
+	@frappe.whitelist()
+	def get_attendance_warnings(self) -> list:
+		# Tell the truth about holidays should_mark_attendance now overwrites.
+		warnings = super().get_attendance_warnings()
+		for warning in warnings:
+			if warning.get("reason") != "Holiday" or not self._holiday_with_attendance(warning["date"]):
+				continue
+			attendance = self.get_attendance_doc(warning["date"])
+			if not attendance:
+				continue
+			if self.status_unchanged(warning["date"]):
+				warning.update(reason="Attendance status unchanged", action="Skip")
+			else:
+				warning.update(
+					reason="Attendance already marked", record=attendance.name, action="Overwrite"
+				)
+		return warnings
 
 	def get_attendance_doc(self, attendance_date: str):
 		"""Prefer exact shift match; else reuse same-day attendance (overlapping / only row)."""
