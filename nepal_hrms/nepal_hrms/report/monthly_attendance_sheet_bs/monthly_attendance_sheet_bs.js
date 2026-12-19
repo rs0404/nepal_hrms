@@ -1286,12 +1286,14 @@ function is_sheet_bs_frozen_column(col) {
 function bind_sheet_bs_frozen_columns(datatable) {
 	if (!datatable || !datatable.bodyScrollable) return;
 
+	// Body cells of sticky columns may or may not stick natively (newer
+	// frappe-datatable gives them position:sticky + left). Adding scrollLeft on
+	// top of that made Employee Name drift right. Instead, measure where the
+	// header cell is and shift the body cells by exactly the gap.
 	const paint = () => {
-		const scrollLeft = datatable.bodyScrollable.scrollLeft || 0;
 		const cols = (datatable.getColumns() || []).filter(is_sheet_bs_frozen_column);
 		const lastIndex = cols.length ? cols[cols.length - 1].colIndex : null;
 		const frozenIndexes = new Set(cols.map((c) => c.colIndex));
-		const offset = scrollLeft ? `translateX(${scrollLeft}px)` : "";
 
 		datatable.wrapper.querySelectorAll(".dt-cell--sheet-bs-frozen").forEach((cell) => {
 			const colIndex = parseInt(cell.dataset.colIndex, 10);
@@ -1302,9 +1304,24 @@ function bind_sheet_bs_frozen_columns(datatable) {
 		});
 
 		cols.forEach((col) => {
-			datatable.wrapper.querySelectorAll(`.dt-cell--col-${col.colIndex}`).forEach((cell) => {
-				// Header/filter cells already stay put via datatable sticky-top compensation.
-				if (cell.classList.contains("dt-cell--sticky-top")) return;
+			const cells = Array.from(
+				datatable.wrapper.querySelectorAll(`.dt-cell--col-${col.colIndex}`)
+			).filter((cell) => !cell.classList.contains("dt-cell--sticky-top"));
+			if (!cells.length) return;
+
+			const header = datatable.wrapper.querySelector(
+				`.dt-cell--col-${col.colIndex}.dt-cell--sticky-top`
+			);
+			let offset = "";
+			if (header) {
+				const sample = cells[0];
+				sample.style.transform = "";
+				const delta =
+					header.getBoundingClientRect().left - sample.getBoundingClientRect().left;
+				if (Math.abs(delta) > 0.5) offset = `translateX(${delta}px)`;
+			}
+
+			cells.forEach((cell) => {
 				cell.classList.add("dt-cell--sheet-bs-frozen");
 				cell.classList.toggle("dt-cell--sheet-bs-frozen-last", col.colIndex === lastIndex);
 				cell.style.transform = offset;
@@ -1312,17 +1329,27 @@ function bind_sheet_bs_frozen_columns(datatable) {
 		});
 	};
 
+	// Run after datatable's own scroll handler has moved the header cells.
+	let frame = null;
+	const schedule = () => {
+		if (frame) return;
+		frame = requestAnimationFrame(() => {
+			frame = null;
+			paint();
+		});
+	};
+
 	if (!datatable.__sheet_bs_frozen_bound) {
 		datatable.__sheet_bs_frozen_bound = true;
-		datatable.bodyScrollable.addEventListener("scroll", paint, { passive: true });
+		datatable.bodyScrollable.addEventListener("scroll", schedule, { passive: true });
 		const restore = datatable.bodyRenderer.restoreState.bind(datatable.bodyRenderer);
 		datatable.bodyRenderer.restoreState = function () {
 			restore();
-			paint();
+			schedule();
 		};
 	}
 
-	paint();
+	schedule();
 }
 
 function bind_sheet_bs_audit_hovers(datatable) {
