@@ -734,7 +734,12 @@ function sheetBsDailyHoverHTML(cellData, attendanceDate) {
 		</div>
 	</div>`;
 	return `<div class="sheet-bs-audit-hover sheet-bs-daily-audit" role="tooltip">
-		<div class="sheet-bs-audit-title">${sheetBsEsc(__("Attendance details · {0}", [attendanceDate]))}</div>
+		<div class="sheet-bs-audit-title sheet-bs-daily-title" style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+			<span>${sheetBsEsc(__("Attendance details · {0}", [attendanceDate]))}</span>
+			${cellData.attendance_doc
+				? `<a class="btn btn-xs btn-default sheet-bs-open-attendance" style="flex-shrink:0;font-weight:600;" href="/app/attendance/${encodeURIComponent(cellData.attendance_doc)}" target="_blank">${__("Open Attendance")}</a>`
+				: ""}
+		</div>
 		<div class="sheet-bs-daily-grid">
 			${left}
 			<div class="sheet-bs-daily-col">
@@ -1427,6 +1432,24 @@ function bind_sheet_bs_audit_hovers(datatable) {
 	datatable.__sheet_bs_title_stripper = stripObserver;
 
 	const toggle = (cell) => (cell === openCell ? close() : open(cell));
+
+	// The pills and L/E/OOO badges in a day cell are links to their documents
+	// (with inline stopPropagation). A click on the day shows its details
+	// instead; the popup carries the Open Attendance button and app links.
+	// Capture phase, so it runs before those inline handlers.
+	wrapper.addEventListener(
+		"click",
+		(event) => {
+			const link = event.target.closest("a");
+			if (!link) return;
+			const cell = link.closest(".sheet-bs-hover-host");
+			if (!cell || !cell.dataset.sheetBsHoverKey) return;
+			event.preventDefault();
+			event.stopPropagation();
+			toggle(cell);
+		},
+		true
+	);
 
 	wrapper.addEventListener("click", (event) => {
 		// A link inside the cell (attendance, application) keeps doing its job.
